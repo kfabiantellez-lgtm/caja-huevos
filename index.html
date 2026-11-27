@@ -111,6 +111,18 @@ nav button.activo { color: var(--marca); font-weight: 700; }
 .precio-editable { border: 0; background: none; padding: 0; min-height: 0; color: var(--marca); text-decoration: underline dotted; }
 
 .medios { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+#medios { grid-template-columns: 1fr 1fr; }
+#medios button { min-height: 56px; font-size: 18px; font-weight: 600; }
+.pregunta-medio { font-size: 16px; font-weight: 600; color: var(--texto); margin: 4px 0 8px; }
+.fila-cuenta { display: flex; justify-content: space-between; align-items: center; gap: 8px; color: var(--suave); margin: 6px 0; }
+.fila-cuenta button { min-height: 36px; padding: 4px 12px; font-size: 14px; }
+
+.buscador { display: flex; gap: 8px; margin-bottom: 8px; }
+.buscador input { flex: 1; min-width: 0; }
+.buscador button { white-space: nowrap; }
+.buscador button.activo { background: var(--marca); color: var(--marca-texto); border-color: var(--marca); }
+.chips.apagados button.activo { background: var(--tarjeta); color: inherit; border-color: var(--borde); }
+.producto .cat { display: block; font-size: 12px; font-weight: 400; color: var(--suave); margin: -6px 0 6px; }
 .medios button.activo, .billetes button.activo { background: var(--marca); color: var(--marca-texto); border-color: var(--marca); }
 .billetes { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 8px; }
 .billetes button { padding: 6px; font-size: 14px; }
@@ -166,6 +178,10 @@ td.n { text-align: right; white-space: nowrap; padding-left: 8px; }
       Toque una presentación para cambiar su precio, o «Editar» para cambiar
       las presentaciones del producto. Los precios en naranja son los que se
       cambiaron en este celular.
+    </div>
+    <div class="buscador">
+      <input type="search" id="buscar" placeholder="Buscar producto" autocomplete="off" aria-label="Buscar producto">
+      <button id="solo-hay" aria-pressed="false">Solo lo que hay</button>
     </div>
     <div class="chips" id="categorias"></div>
     <div id="productos"></div>
@@ -316,8 +332,11 @@ td.n { text-align: right; white-space: nowrap; padding-left: 8px; }
       <button id="cerrar-carrito">Seguir eligiendo</button>
     </div>
     <div id="lineas-carrito"></div>
-    <div class="total"><span>Total</span><span id="total-carrito"></span></div>
+    <div id="cuenta-descuento"></div>
+    <div class="total"><span>A pagar</span><span id="total-carrito"></span></div>
+    <div class="pregunta-medio">¿Cómo paga?</div>
     <div class="medios" id="medios"></div>
+    <div id="falta-medio" class="aviso mal">Escoja Efectivo o Bold para poder registrar la venta.</div>
     <div id="zona-efectivo">
       <label for="recibido">Recibido en efectivo</label>
       <input id="recibido" inputmode="numeric" placeholder="Toque un billete o escriba">
@@ -428,9 +447,35 @@ td.n { text-align: right; white-space: nowrap; padding-left: 8px; }
   }
 
   var carrito = [];
-  var medio = "Efectivo";
+  // El medio NO viene escogido: se pregunta en cada venta. Con Efectivo
+  // puesto por defecto, una venta pagada con Bold quedaba en el cajon si
+  // nadie se acordaba de cambiarlo, y el cierre no cuadraba.
+  var medio = null;
+  // El regateo de la cuenta entera, en pesos, como en el escritorio.
+  var descuento = 0;
+
+  function aPagar() { return L.totalCarrito(carrito) - descuento; }
+
+  // Lo escrito en el buscador. Buscando se mira en todas las categorias.
+  var busqueda = "";
+
+  // "Solo lo que hay" es una preferencia de la pantalla, no un dato del
+  // negocio: va aparte de los datos, no viaja en el respaldo, y si el
+  // navegador no deja guardarla simplemente arranca apagado.
+  var CLAVE_SOLO_HAY = CLAVE + "-solo-hay";
+  var soloHay = false;
+  try { soloHay = localStorage.getItem(CLAVE_SOLO_HAY) === "1"; } catch (e) { soloHay = false; }
+
+  function pintarSoloHay() {
+    $("solo-hay").classList.toggle("activo", soloHay);
+    $("solo-hay").setAttribute("aria-pressed", String(soloHay));
+  }
+
+  function nombreCategoria(c) { return c.charAt(0) + c.slice(1).toLowerCase(); }
 
   function pintarCategorias() {
+    // Buscando, ninguna categoria manda: se apagan para no confundir.
+    $("categorias").classList.toggle("apagados", busqueda.trim() !== "");
     $("categorias").innerHTML = categorias.map(function (c) {
       return '<button data-cat="' + esc(c) + '"' + (c === categoriaActiva ? ' class="activo"' : "") + ">" +
         esc(c.charAt(0) + c.slice(1).toLowerCase()) + "</button>";
@@ -443,23 +488,35 @@ td.n { text-align: right; white-space: nowrap; padding-left: 8px; }
 
   function pintarProductos() {
     var inv = L.inventarioDia(datos, hoy(), productos);
-    $("productos").innerHTML = visibles().filter(function (p) {
-      return p.cat === categoriaActiva && L.presVenta(p).length;
-    }).map(function (p) {
+    var buscando = busqueda.trim() !== "";
+    var lista = buscando ? L.buscarProductos(visibles(), busqueda)
+      : visibles().filter(function (p) { return p.cat === categoriaActiva; });
+    // Cambiando precios se ve todo: a lo que se acabo tambien se le cambia
+    // el precio para cuando vuelva a llegar.
+    var filtrar = soloHay && !modoPrecios;
+    var html = lista.map(function (p) {
+      var r = inv[p.cod];
+      var pres = filtrar ? L.presConStock(p, r) : L.presVenta(p);
+      if (!pres.length) return "";
       // El stock solo se muestra si ya se conto o se movio algo: un "0" en
       // un producto que nunca se ha contado haria creer que no hay.
-      var r = inv[p.cod];
       var stock = r ? "<small" + (L.stockNegativo(r) ? ' class="negativo"' : "") + ">quedan " +
         esc(L.textoStock(p, r)) + "</small>" : "";
       return '<div class="producto"><button class="editar" data-editar="' + esc(p.cod) + '">Editar</button>' +
-        "<b>" + esc(p.nombre) + stock + '</b><div class="presentaciones">' +
-        p.pres.map(function (pr, i) {
-          if (!pr.venta) return "";
+        "<b>" + esc(p.nombre) + stock + "</b>" +
+        (buscando ? '<span class="cat">' + esc(nombreCategoria(p.cat)) + "</span>" : "") +
+        '<div class="presentaciones">' +
+        pres.map(function (pr) {
           var cambiado = L.precioCambiado(datos.precios, p, pr);
-          return '<button data-cod="' + esc(p.cod) + '" data-i="' + i + '"' + (cambiado ? ' class="cambiado"' : "") +
+          return '<button data-cod="' + esc(p.cod) + '" data-i="' + p.pres.indexOf(pr) + '"' +
+            (cambiado ? ' class="cambiado"' : "") +
             ">" + esc(pr.nombre) + "<span>" + L.pesos(L.precioDe(datos.precios, p, pr)) + "</span></button>";
         }).join("") + "</div></div>";
     }).join("");
+    var vacio = buscando ? "Nada coincide con «" + esc(busqueda.trim()) + "»" + (filtrar ? " entre lo que hay" : "")
+      : filtrar ? "No hay nada con inventario en esta categoría. Lo que no se ha contado no sale con «Solo lo que hay»."
+      : "";
+    $("productos").innerHTML = html || (vacio ? '<div class="vacio">' + vacio + "</div>" : "");
   }
 
   function pintarInfoCatalogo() {
@@ -500,6 +557,20 @@ td.n { text-align: right; white-space: nowrap; padding-left: 8px; }
   $("modo-precios").addEventListener("click", function () {
     modoPrecios = !modoPrecios;
     pintarModoPrecios();
+    pintarProductos();
+  });
+
+  $("buscar").addEventListener("input", function () {
+    busqueda = this.value;
+    pintarCategorias();
+    pintarProductos();
+  });
+
+  $("solo-hay").addEventListener("click", function () {
+    soloHay = !soloHay;
+    try { localStorage.setItem(CLAVE_SOLO_HAY, soloHay ? "1" : "0"); } catch (e) { /* solo es una preferencia */ }
+    pintarSoloHay();
+    pintarProductos();
   });
 
   function buscarProducto(cod) {
@@ -675,11 +746,18 @@ td.n { text-align: right; white-space: nowrap; padding-left: 8px; }
     var unidades = carrito.reduce(function (s, l) { return s + l.cant; }, 0);
     $("barra-carrito").hidden = carrito.length === 0;
     $("barra-cant").textContent = unidades + (unidades === 1 ? " artículo · Cobrar" : " artículos · Cobrar");
-    $("barra-total").textContent = L.pesos(L.totalCarrito(carrito));
+    $("barra-total").textContent = L.pesos(aPagar());
   }
 
   function pintarCarrito() {
-    if (!carrito.length) { cerrarCarrito(); pintarBarra(); return; }
+    if (!carrito.length) { descuento = 0; cerrarCarrito(); pintarBarra(); return; }
+    var subtotal = L.totalCarrito(carrito);
+    // Si se quito mercancia y el descuento ya no cabe en la cuenta, se quita:
+    // no se puede rebajar mas de lo que vale lo que se lleva.
+    if (descuento && L.errorDescuento(subtotal, descuento)) {
+      descuento = 0;
+      aviso("Se quitó el descuento: ya era mayor que la cuenta");
+    }
     $("lineas-carrito").innerHTML = carrito.map(function (l, i) {
       return '<div class="linea"><div class="que">' + esc(l.nombre) + "<small>" + esc(l.pres) +
         ' · <button class="precio-editable" data-precio="' + i + '">' + L.pesos(l.precio) + "</button> c/u · " +
@@ -688,10 +766,17 @@ td.n { text-align: right; white-space: nowrap; padding-left: 8px; }
         '<input data-cant="' + i + '" inputmode="numeric" value="' + l.cant + '">' +
         '<button data-mas="' + i + '">+</button></div></div>';
     }).join("");
-    $("total-carrito").textContent = L.pesos(L.totalCarrito(carrito));
+    $("cuenta-descuento").innerHTML = descuento
+      ? '<div class="fila-cuenta"><span>Subtotal</span><span>' + L.pesos(subtotal) + "</span></div>" +
+        '<div class="fila-cuenta"><span>Descuento −' + L.pesos(descuento) + "</span>" +
+        "<button data-quitar-descuento>Quitar</button></div>"
+      : '<div class="fila-cuenta"><span></span><button data-descuento>Aplicar descuento</button></div>';
+    $("total-carrito").textContent = L.pesos(aPagar());
     $("medios").innerHTML = L.MEDIOS_PAGO.map(function (m) {
       return '<button data-medio="' + m + '"' + (m === medio ? ' class="activo"' : "") + ">" + m + "</button>";
     }).join("");
+    $("falta-medio").hidden = medio !== null;
+    $("registrar").disabled = medio === null;
     $("zona-efectivo").hidden = medio !== "Efectivo";
     $("billetes").innerHTML = '<button data-billete="exacto">Exacto</button>' +
       L.BILLETES.map(function (b) {
@@ -702,7 +787,7 @@ td.n { text-align: right; white-space: nowrap; padding-left: 8px; }
   }
 
   function pintarVueltas() {
-    var total = L.totalCarrito(carrito);
+    var total = aPagar();
     var recibido = numero($("recibido").value);
     var caja = $("vueltas");
     if (medio !== "Efectivo" || !recibido) { caja.innerHTML = ""; return; }
@@ -717,7 +802,9 @@ td.n { text-align: right; white-space: nowrap; padding-left: 8px; }
 
   function registrarVenta() {
     if (!carrito.length) return;
-    var total = L.totalCarrito(carrito);
+    if (!medio) { aviso("Escoja cómo paga: Efectivo o Bold"); return; }
+    var subtotal = L.totalCarrito(carrito);
+    var total = subtotal - descuento;
     var recibido = numero($("recibido").value);
     if (medio === "Efectivo" && recibido && L.cambio(total, recibido) === null) {
       aviso("Lo recibido no alcanza para el total");
@@ -728,6 +815,10 @@ td.n { text-align: right; white-space: nowrap; padding-left: 8px; }
       sec: L.siguienteSec(datos),
       fecha: ahoraTexto(),
       items: carrito,
+      // total es lo cobrado (con el descuento ya restado): es lo que suma el
+      // cierre. subtotal y descuento quedan para el detalle y el Excel.
+      subtotal: subtotal,
+      descuento: descuento,
       total: total,
       medio: medio,
       recibido: medio === "Efectivo" ? (recibido || total) : total,
@@ -745,7 +836,8 @@ td.n { text-align: right; white-space: nowrap; padding-left: 8px; }
     }
     var vueltas = venta.recibido - total;
     carrito = [];
-    medio = "Efectivo";
+    medio = null;
+    descuento = 0;
     $("recibido").value = "";
     cerrarCarrito();
     pintarBarra();
@@ -757,6 +849,9 @@ td.n { text-align: right; white-space: nowrap; padding-left: 8px; }
     var b = e.target.closest("button");
     if (!b) return;
     categoriaActiva = b.dataset.cat;
+    // Tocar una categoria es dejar de buscar.
+    busqueda = "";
+    $("buscar").value = "";
     pintarCategorias();
     pintarProductos();
   });
@@ -804,6 +899,22 @@ td.n { text-align: right; white-space: nowrap; padding-left: 8px; }
     pintarCarrito();
   });
 
+  $("cuenta-descuento").addEventListener("click", function (e) {
+    var b = e.target.closest("button");
+    if (!b) return;
+    if (b.dataset.quitarDescuento !== undefined) {
+      descuento = 0;
+    } else {
+      var subtotal = L.totalCarrito(carrito);
+      var r = prompt("¿Cuánto se rebaja de la cuenta?\nLa cuenta va en " + L.pesos(subtotal) + ".", "");
+      if (r === null || r.trim() === "") return;
+      var error = L.errorDescuento(subtotal, numero(r));
+      if (error) { aviso(error); return; }
+      descuento = numero(r);
+    }
+    pintarCarrito();
+  });
+
   $("medios").addEventListener("click", function (e) {
     var b = e.target.closest("button");
     if (!b) return;
@@ -814,15 +925,14 @@ td.n { text-align: right; white-space: nowrap; padding-left: 8px; }
   $("billetes").addEventListener("click", function (e) {
     var b = e.target.closest("button");
     if (!b) return;
-    var total = L.totalCarrito(carrito);
-    $("recibido").value = b.dataset.billete === "exacto" ? total : b.dataset.billete;
+    $("recibido").value = b.dataset.billete === "exacto" ? aPagar() : b.dataset.billete;
     pintarVueltas();
   });
 
   $("recibido").addEventListener("input", pintarVueltas);
   $("registrar").addEventListener("click", registrarVenta);
   $("vaciar").addEventListener("click", function () {
-    if (confirm("¿Vaciar la venta?")) { carrito = []; pintarCarrito(); }
+    if (confirm("¿Vaciar la venta?")) { carrito = []; medio = null; descuento = 0; pintarCarrito(); }
   });
 
   // ---------------------------------------------------------------- el dia
@@ -844,6 +954,7 @@ td.n { text-align: right; white-space: nowrap; padding-left: 8px; }
         "</b></div><ul>" + v.items.map(function (it) {
           return "<li>" + it.cant + " × " + esc(it.nombre) + " (" + esc(it.pres) + ") " + L.pesos(it.cant * it.precio) + "</li>";
         }).join("") + "</ul>" +
+        (v.descuento ? "<small>Descuento −" + L.pesos(v.descuento) + "</small><br>" : "") +
         (v.anulada ? "<small>Anulada" + (v.motivo ? ": " + esc(v.motivo) : "") + "</small>" :
           '<button class="peligro" data-anular-venta="' + v.num + '">Anular venta</button>') + "</div>";
     }).join("") : '<div class="vacio">Sin ventas este día</div>';
@@ -1095,7 +1206,14 @@ td.n { text-align: right; white-space: nowrap; padding-left: 8px; }
     };
     $("resumen").innerHTML = '<div class="tarjetas">' +
       t("Ventas", r.num) + t("Total vendido", L.pesos(r.totalVendido)) +
-      L.MEDIOS_PAGO.map(function (m) { return t(m, L.pesos(r.porMedio[m])); }).join("") +
+      // Cuantas ventas fueron por cada medio, para cruzarlas con las que
+      // muestra la app de Bold. Primero Efectivo y Bold, despues cualquier
+      // medio viejo que aparezca ese dia.
+      Object.keys(r.porMedio).map(function (m) {
+        var n = r.ventasPorMedio[m];
+        return t(esc(m) + " · " + n + (n === 1 ? " venta" : " ventas"), L.pesos(r.porMedio[m]));
+      }).join("") +
+      (r.totalDescuentos ? t("Descuentos dados", L.pesos(r.totalDescuentos)) : "") +
       t("Gastos", L.pesos(r.totalGastos)) +
       t("Efectivo que debe haber en el cajón", L.pesos(r.efectivoEsperado), "ancha destacada") + "</div>";
 
@@ -1224,6 +1342,7 @@ td.n { text-align: right; white-space: nowrap; padding-left: 8px; }
   $("subtitulo").textContent = CATALOGO.tienda;
   pintarInfoCatalogo();
   recalcularProductos();
+  pintarSoloHay();
   pintarCategorias();
   pintarProductos();
   pintarBarra();

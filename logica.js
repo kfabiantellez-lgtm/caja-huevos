@@ -7,12 +7,16 @@
  *
  * Las reglas son las mismas del programa de escritorio (cierre_caja en
  * src/web/app.py): una venta anulada no suma, un gasto anulado no resta, y en
- * el cajon solo cuenta el efectivo, porque Nequi y Daviplata estan en el banco.
+ * el cajon solo cuenta el efectivo, porque lo que se paga con Bold esta en el banco.
  */
 (function (raiz) {
   "use strict";
 
-  var MEDIOS_PAGO = ["Efectivo", "Nequi", "Daviplata"];
+  // Lo que se OFRECE al cobrar. Desde el 26/11/2026 lo que no es efectivo se
+  // cobra con Bold (el QR que recibe Nequi, Daviplata y tarjetas), igual que
+  // en el escritorio. Las ventas viejas siguen diciendo "Nequi" o "Daviplata":
+  // la historia no se reescribe, y el cierre las muestra si aparecen.
+  var MEDIOS_PAGO = ["Efectivo", "Bold"];
   var BILLETES = [1000, 2000, 5000, 10000, 20000, 50000, 100000];
 
   function dosDigitos(n) {
@@ -61,6 +65,32 @@
     return total;
   }
 
+  // El descuento es el regateo del mostrador, como en el escritorio: se
+  // rebaja de la cuenta entera, no de un producto. Devuelve el problema en
+  // palabras, o null si se puede aplicar.
+  function errorDescuento(subtotal, descuento) {
+    if (!(descuento > 0) || Math.floor(descuento) !== descuento) return "Escriba el descuento en pesos.";
+    if (descuento >= subtotal) return "El descuento no puede ser igual o mayor que la cuenta.";
+    return null;
+  }
+
+  // La parte del descuento que le toca a cada linea, en proporcion a lo que
+  // vale (la misma regla del escritorio para la utilidad y el Excel). Se
+  // redondea a pesos y lo que sobre del redondeo va a la ultima linea, para
+  // que las partes sumen exactamente el descuento.
+  function repartirDescuento(items, descuento) {
+    var subtotal = totalCarrito(items);
+    var partes = items.map(function () { return 0; });
+    if (!descuento || !subtotal) return partes;
+    var repartido = 0;
+    items.forEach(function (it, i) {
+      partes[i] = Math.round(descuento * it.cant * it.precio / subtotal);
+      repartido += partes[i];
+    });
+    partes[partes.length - 1] += descuento - repartido;
+    return partes;
+  }
+
   // Lo que hay que devolver. null si lo recibido no alcanza: la pantalla no
   // deja registrar una venta en efectivo pagada a medias.
   function cambio(total, recibido) {
@@ -71,25 +101,36 @@
     return lista.filter(function (x) { return x.fecha.slice(0, 10) === fecha; });
   }
 
+  // porMedio y ventasPorMedio traen primero los medios que se ofrecen
+  // (aunque esten en cero) y despues cualquier otro que aparezca ese dia
+  // (una venta vieja con Nequi): si se sumaran solo los de la lista, el
+  // cierre de un dia viejo perderia plata.
   function resumenDia(ventas, gastos, fecha, base) {
     var porMedio = {};
-    MEDIOS_PAGO.forEach(function (m) { porMedio[m] = 0; });
+    var ventasPorMedio = {};
+    MEDIOS_PAGO.forEach(function (m) { porMedio[m] = 0; ventasPorMedio[m] = 0; });
     var productos = {};
     var orden = [];
     var num = 0;
+    var totalDescuentos = 0;
 
     delDia(ventas, fecha).forEach(function (v) {
       if (v.anulada) return;
       num++;
       porMedio[v.medio] = (porMedio[v.medio] || 0) + v.total;
-      v.items.forEach(function (it) {
+      ventasPorMedio[v.medio] = (ventasPorMedio[v.medio] || 0) + 1;
+      totalDescuentos += v.descuento || 0;
+      // Lo vendido por producto va con el descuento ya repartido: es lo que
+      // de verdad se cobro, y asi la tabla suma lo mismo que el total.
+      var partes = repartirDescuento(v.items, v.descuento || 0);
+      v.items.forEach(function (it, i) {
         var llave = it.cod + "|" + it.pres;
         if (!productos[llave]) {
           productos[llave] = { nombre: it.nombre, pres: it.pres, cant: 0, total: 0 };
           orden.push(llave);
         }
         productos[llave].cant += it.cant;
-        productos[llave].total += it.cant * it.precio;
+        productos[llave].total += it.cant * it.precio - partes[i];
       });
     });
 
@@ -106,12 +147,18 @@
       fecha: fecha,
       num: num,
       porMedio: porMedio,
+      ventasPorMedio: ventasPorMedio,
       totalVendido: totalVendido,
+      totalDescuentos: totalDescuentos,
       totalGastos: totalGastos,
       base: base || 0,
       efectivoEsperado: (base || 0) + porMedio.Efectivo - totalGastos,
       porProducto: porProducto
     };
+  }
+
+  function textoVentas(n) {
+    return n + (n === 1 ? " venta" : " ventas");
   }
 
   // El resumen que se manda por WhatsApp. Texto plano a proposito: se lee
@@ -122,8 +169,11 @@
       "Ventas: " + r.num,
       ""
     ];
-    MEDIOS_PAGO.forEach(function (m) { lineas.push(m + ": " + pesos(r.porMedio[m])); });
+    Object.keys(r.porMedio).forEach(function (m) {
+      lineas.push(m + " (" + textoVentas(r.ventasPorMedio[m]) + "): " + pesos(r.porMedio[m]));
+    });
     lineas.push("*Total vendido: " + pesos(r.totalVendido) + "*");
+    if (r.totalDescuentos) lineas.push("Descuentos dados: " + pesos(r.totalDescuentos));
     lineas.push("");
     // La base se queda siempre en el cajon para abrir el dia siguiente. A
     // quien recibe el cierre le interesa lo que se hizo, asi que el esperado
@@ -151,15 +201,18 @@
   }
 
   // Una linea por producto vendido, con punto y coma porque es lo que el Excel
-  // en espanol abre en columnas sin preguntar.
+  // en espanol abre en columnas sin preguntar. El descuento de la venta va
+  // repartido por linea y "cobrado" es lo que de verdad entro; van al final
+  // para no correr las columnas que ya existian.
   function csvDia(ventas, fecha) {
     var filas = [["venta", "fecha", "hora", "medio", "producto", "presentacion",
-                  "cantidad", "precio", "subtotal", "anulada"]];
+                  "cantidad", "precio", "subtotal", "anulada", "descuento", "cobrado"]];
     delDia(ventas, fecha).forEach(function (v) {
-      v.items.forEach(function (it) {
+      var partes = repartirDescuento(v.items, v.descuento || 0);
+      v.items.forEach(function (it, i) {
         filas.push([v.num, v.fecha.slice(0, 10), v.fecha.slice(11, 16), v.medio,
                     it.nombre, it.pres, it.cant, it.precio, it.cant * it.precio,
-                    v.anulada ? "SI" : "NO"]);
+                    v.anulada ? "SI" : "NO", partes[i], it.cant * it.precio - partes[i]]);
       });
     });
     return filas.map(function (f) { return f.map(campoCsv).join(";"); }).join("\r\n");
@@ -665,6 +718,37 @@
     }).join(" ");
   }
 
+  // ===================================================================
+  // ENCONTRAR LO QUE SE VA A VENDER
+  // ===================================================================
+
+  // "Café" y "cafe" son lo mismo para quien escribe rapido en el celular.
+  function sinTildes(t) {
+    return String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  }
+
+  // Busca en todas las categorias. Cada palabra escrita tiene que estar en el
+  // nombre o en la categoria: "extra crio" saca el EXTRA CRIOLLO y no el EXTRA.
+  function buscarProductos(productos, texto) {
+    var palabras = sinTildes(texto).split(/\s+/).filter(Boolean);
+    if (!palabras.length) return productos;
+    return productos.filter(function (p) {
+      var donde = sinTildes(p.nombre + " " + p.cat);
+      return palabras.every(function (w) { return donde.indexOf(w) >= 0; });
+    });
+  }
+
+  // Las presentaciones de venta que se pueden despachar con lo que hay (r:
+  // el inventario del producto). Contando por presentacion, las que tienen
+  // bolsas; contando suelto, las que caben en lo que queda (con 20 huevos no
+  // sale una cubeta). Lo que nunca se ha contado no se sabe si hay: vacio.
+  function presConStock(producto, r) {
+    if (!r) return [];
+    return presVenta(producto).filter(function (pr) {
+      return r.pres ? (r.pres.final[idPres(pr)] || 0) > 0 : r.final >= pr.u;
+    });
+  }
+
   // Lo que va despues del "=", o una fila por presentacion si tiene varias.
   function valorInventario(producto, r) {
     if (!r.pres) return { valor: textoSuelto(producto, r.final) };
@@ -727,6 +811,8 @@
     MEDIOS_PAGO: MEDIOS_PAGO, BILLETES: BILLETES,
     fechaLocal: fechaLocal, horaLocal: horaLocal, pesos: pesos,
     agregarAlCarrito: agregarAlCarrito, totalCarrito: totalCarrito, cambio: cambio,
+    errorDescuento: errorDescuento, repartirDescuento: repartirDescuento,
+    buscarProductos: buscarProductos, presConStock: presConStock,
     resumenDia: resumenDia, textoCierre: textoCierre, csvDia: csvDia,
     respaldoValido: respaldoValido, normalizar: normalizar, siguienteSec: siguienteSec,
     precioDe: precioDe, cambiarPrecio: cambiarPrecio, precioCambiado: precioCambiado,

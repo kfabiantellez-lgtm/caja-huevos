@@ -1,7 +1,7 @@
 // Generado por herramientas/exportar_catalogo_movil.py. No se edita a mano:
 // se vuelve a generar cuando cambian los precios.
 var CATALOGO = {
- "generado": "2026-10-06 00:00",
+ "generado": "2026-11-26 18:41",
  "tienda": "Precios del negocio",
  "productos": [
   {
@@ -497,6 +497,27 @@ var CATALOGO = {
      "u": 32,
      "precio": 0,
      "venta": false,
+     "conteo": false
+    }
+   ]
+  },
+  {
+   "cod": "PL",
+   "cat": "PANELA",
+   "nombre": "PANELIN",
+   "pres": [
+    {
+     "nombre": "Unidad",
+     "u": 1,
+     "precio": 2700,
+     "venta": true,
+     "conteo": true
+    },
+    {
+     "nombre": "Caja",
+     "u": 14,
+     "precio": 35000,
+     "venta": true,
      "conteo": false
     }
    ]
