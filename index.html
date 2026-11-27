@@ -122,6 +122,15 @@ nav button.activo { color: var(--marca); font-weight: 700; }
 .buscador button { white-space: nowrap; }
 .buscador button.activo { background: var(--marca); color: var(--marca-texto); border-color: var(--marca); }
 .chips.apagados button.activo { background: var(--tarjeta); color: inherit; border-color: var(--borde); }
+textarea {
+  width: 100%; padding: 10px 12px; border: 1px solid var(--borde); border-radius: 10px;
+  background: var(--tarjeta); color: inherit; font: 15px/1.45 ui-monospace, Menlo, Consolas, monospace;
+}
+.ayuda { color: var(--suave); font-size: 13px; margin: 8px 0; }
+.vista-mensaje {
+  white-space: pre-wrap; word-break: break-word; margin: 0; padding: 10px 12px; border-radius: 10px;
+  background: var(--tarjeta); border: 1px solid var(--borde); font: 14px/1.45 system-ui, sans-serif;
+}
 .modo-orden .buscador { display: none; }
 .fila-orden {
   display: flex; align-items: center; gap: 6px; background: var(--tarjeta);
@@ -133,6 +142,7 @@ nav button.activo { color: var(--marca); font-weight: 700; }
   font-size: 22px; line-height: 1; padding: 10px 12px; color: var(--suave);
 }
 .fila-orden button { min-width: 44px; padding: 6px; }
+.fila-orden button.quitar { min-width: 0; padding: 6px 10px; font-size: 14px; color: var(--mal); }
 .fila-orden.arrastrando { border-color: var(--marca); background: var(--marca-suave); box-shadow: 0 4px 14px rgba(0,0,0,.25); }
 .producto .cat { display: block; font-size: 12px; font-weight: 400; color: var(--suave); margin: -6px 0 6px; }
 .medios button.activo, .billetes button.activo { background: var(--marca); color: var(--marca-texto); border-color: var(--marca); }
@@ -184,12 +194,13 @@ td.n { text-align: right; white-space: nowrap; padding-left: 8px; }
   <section id="vista-vender">
     <div class="fila-botones" style="margin:0 0 8px">
       <button id="modo-precios">Cambiar precios</button>
-      <button id="modo-orden">Ordenar</button>
+      <button id="modo-orden">Ordenar o quitar</button>
       <button id="nuevo-producto">Producto nuevo</button>
     </div>
     <div id="aviso-orden" class="aviso ok" hidden>
       Arrastre desde ☰ o use las flechas para poner arriba lo que más vende.
-      Se guarda solo, por categoría.
+      «Quitar» lo saca de la venta, del conteo y del WhatsApp; sus ventas se
+      quedan. Abajo están los quitados, por si vuelve.
     </div>
     <div id="aviso-precios" class="aviso ok" hidden>
       Toque una presentación para cambiar su precio, o «Editar» para cambiar
@@ -231,6 +242,9 @@ td.n { text-align: right; white-space: nowrap; padding-left: 8px; }
     <div id="lista-inv"></div>
     <div class="fila-botones">
       <button class="primario" id="compartir-inv">Enviar inventario por WhatsApp</button>
+    </div>
+    <div class="fila-botones">
+      <button id="abrir-plantilla">Cambiar cómo se ve el mensaje</button>
     </div>
     <h2>Movimientos de ese día</h2>
     <div id="movs-dia"></div>
@@ -309,10 +323,31 @@ td.n { text-align: right; white-space: nowrap; padding-left: 8px; }
     <div class="fila-botones" id="np-zona-restaurar">
       <button class="peligro" id="np-restaurar">Volver a como viene del computador</button>
     </div>
-    <div id="np-propios">
-      <h2>Creados en este celular</h2>
-      <div id="np-lista"></div>
+  </div>
+</div>
+
+<!-- COMO SE VE EL INVENTARIO DE WHATSAPP -->
+<div class="hoja" id="hoja-plantilla" hidden>
+  <div>
+    <div style="display:flex;justify-content:space-between;align-items:center">
+      <h2 style="margin:0">Mensaje del inventario</h2>
+      <button id="cerrar-plantilla">Cerrar</button>
     </div>
+    <p class="ayuda">
+      Escríbalo como quiera. Lo que va entre llaves se cambia por lo que hay:
+      <b>{TIPO A}</b> → 45q - 16u · <b>{CAFE DORADO: LB}</b> → las bolsas de libra ·
+      <b>{fecha}</b> → el día del informe. Mayúsculas y tildes no importan.
+    </p>
+    <textarea id="plantilla" rows="14" spellcheck="false" autocapitalize="off" aria-label="Plantilla del mensaje"></textarea>
+    <div class="fila-botones">
+      <select id="pl-producto" style="flex:2" aria-label="Producto para insertar"></select>
+      <button id="pl-insertar">Insertar</button>
+    </div>
+    <div id="pl-avisos"></div>
+    <label for="pl-vista">Así se va a ver (con el día del informe)</label>
+    <pre id="pl-vista" class="vista-mensaje"></pre>
+    <div class="fila-botones"><button class="primario" id="pl-guardar">Guardar</button></div>
+    <div class="fila-botones"><button class="peligro" id="pl-siempre">Volver al formato de siempre</button></div>
   </div>
 </div>
 
@@ -447,14 +482,14 @@ td.n { text-align: right; white-space: nowrap; padding-left: 8px; }
 
   // ---------------------------------------------------------------- vender
   // Los del catalogo (con sus cambios hechos aqui) mas los creados en este
-  // celular. Se recalcula al cargar los datos y cada vez que se crea, edita
-  // u oculta un producto.
+  // celular, con los quitados marcados oculto. Se recalcula al cargar los
+  // datos y cada vez que se crea, edita, quita o vuelve a mostrar un producto.
   var productos = [];
   var categorias = [];
   var categoriaActiva = null;
 
   function recalcularProductos() {
-    productos = L.unirProductos(CATALOGO.productos, datos.productos, datos.cambiosCatalogo);
+    productos = L.unirProductos(CATALOGO.productos, datos.productos, datos.cambiosCatalogo, datos.quitados);
     categorias = [];
     productos.forEach(function (p) {
       if (!p.oculto && categorias.indexOf(p.cat) < 0) categorias.push(p.cat);
@@ -542,10 +577,63 @@ td.n { text-align: right; white-space: nowrap; padding-left: 8px; }
       return '<div class="fila-orden" data-cod="' + esc(p.cod) + '">' +
         '<span class="asa" aria-hidden="true">☰</span><span class="que">' + esc(p.nombre) + "</span>" +
         '<button data-subir="' + i + '" aria-label="Subir"' + (i === 0 ? " disabled" : "") + ">↑</button>" +
-        '<button data-bajar="' + i + '" aria-label="Bajar"' + (i === lista.length - 1 ? " disabled" : "") + ">↓</button></div>";
+        '<button data-bajar="' + i + '" aria-label="Bajar"' + (i === lista.length - 1 ? " disabled" : "") + ">↓</button>" +
+        '<button class="quitar" data-quitar="' + esc(p.cod) + '">Quitar</button></div>';
     }).join("") + "</div>" +
       (datos.orden[categoriaActiva]
-        ? '<div class="fila-botones"><button class="peligro" data-orden-original>Volver al orden de siempre</button></div>' : "");
+        ? '<div class="fila-botones"><button class="peligro" data-orden-original>Volver al orden de siempre</button></div>' : "") +
+      pintarQuitados();
+  }
+
+  // Los quitados de TODAS las categorias: si se quito lo ultimo de una, su
+  // categoria ya no sale arriba y no habria por donde volver a mostrarlo.
+  function pintarQuitados() {
+    var quitados = productos.filter(function (p) { return p.oculto; });
+    if (!quitados.length) return "";
+    return "<h2>Quitados</h2>" + quitados.map(function (p) {
+      return '<div class="linea"><div class="que">' + esc(p.nombre) + "<small>" + esc(nombreCategoria(p.cat)) +
+        '</small></div><button data-mostrar="' + esc(p.cod) + '">Volver a mostrar</button></div>';
+    }).join("");
+  }
+
+  // Lo que toca quitar o mostrar un producto, para devolverlo si no se pudo guardar.
+  function copiaQuitados() {
+    return JSON.stringify([datos.productos, datos.quitados, datos.precios, datos.orden]);
+  }
+
+  function devolverQuitados(copia) {
+    var c = JSON.parse(copia);
+    datos.productos = c[0];
+    datos.quitados = c[1];
+    datos.precios = c[2];
+    datos.orden = c[3];
+  }
+
+  function quitar(cod) {
+    var p = buscarProducto(cod);
+    if (!confirm("¿Quitar " + p.nombre + "?\nDeja de salir para vender, contar y en el inventario de " +
+                 "WhatsApp. Las ventas que ya tiene no se tocan.")) return;
+    var copia = copiaQuitados();
+    var como = L.quitarProducto(datos, p);
+    if (!guardar()) { devolverQuitados(copia); alert("No se pudo guardar."); return; }
+    despuesDeQuitarOMostrar(como === "borrado" ? p.nombre + " se borró (no tenía ventas ni conteos)"
+      : p.nombre + " quitado. Está abajo, en «Quitados», por si vuelve.");
+  }
+
+  function mostrar(cod) {
+    var p = buscarProducto(cod);
+    var copia = copiaQuitados();
+    L.mostrarProducto(datos, p);
+    if (!guardar()) { devolverQuitados(copia); alert("No se pudo guardar."); return; }
+    categoriaActiva = p.cat;
+    despuesDeQuitarOMostrar(p.nombre + " volvió");
+  }
+
+  function despuesDeQuitarOMostrar(texto) {
+    recalcularProductos();
+    pintarCategorias();
+    pintarProductos();
+    aviso(texto);
   }
 
   function pintarProductos() {
@@ -600,7 +688,7 @@ td.n { text-align: right; white-space: nowrap; padding-left: 8px; }
     $("modo-precios").className = modoPrecios ? "primario" : "";
     $("aviso-precios").hidden = !modoPrecios;
     $("vista-vender").classList.toggle("modo-precios", modoPrecios);
-    $("modo-orden").textContent = modoOrden ? "Listo" : "Ordenar";
+    $("modo-orden").textContent = modoOrden ? "Listo" : "Ordenar o quitar";
     $("modo-orden").className = modoOrden ? "primario" : "";
     $("aviso-orden").hidden = !modoOrden;
     $("vista-vender").classList.toggle("modo-orden", modoOrden);
@@ -656,6 +744,8 @@ td.n { text-align: right; white-space: nowrap; padding-left: 8px; }
     if (!b) return;
     if (b.dataset.subir !== undefined) moverEnCategoria(+b.dataset.subir, +b.dataset.subir - 1);
     if (b.dataset.bajar !== undefined) moverEnCategoria(+b.dataset.bajar, +b.dataset.bajar + 1);
+    if (b.dataset.quitar) quitar(b.dataset.quitar);
+    if (b.dataset.mostrar) mostrar(b.dataset.mostrar);
     if (b.dataset.ordenOriginal !== undefined) {
       var antes = JSON.stringify(datos.orden);
       delete datos.orden[categoriaActiva];
@@ -759,7 +849,6 @@ td.n { text-align: right; white-space: nowrap; padding-left: 8px; }
     var p = buscarProducto(cod);
     editando = p;
     $("np-datos").hidden = true;
-    $("np-propios").hidden = true;
     $("np-zona-restaurar").hidden = !p.cambiado;
     $("np-pres").innerHTML = p.pres.map(function (pr) {
       return filaPresentacion({ id: L.idPres(pr), nombre: pr.nombre, u: pr.u,
@@ -772,7 +861,6 @@ td.n { text-align: right; white-space: nowrap; padding-left: 8px; }
   function abrirProductoNuevo() {
     editando = null;
     $("np-datos").hidden = false;
-    $("np-propios").hidden = false;
     $("np-zona-restaurar").hidden = true;
     $("np-nombre").value = "";
     $("np-cat").innerHTML = categorias.map(function (c) {
@@ -783,16 +871,7 @@ td.n { text-align: right; white-space: nowrap; padding-left: 8px; }
     $("np-cat-nueva").value = "";
     $("np-pres").innerHTML = filaPresentacion({ nombre: "Unidad", u: 1 });
     $("np-modo").value = "aparte";
-    pintarPropios();
     prepararHoja("Producto nuevo", "Guardar producto");
-  }
-
-  function pintarPropios() {
-    $("np-lista").innerHTML = datos.productos.length ? datos.productos.map(function (p) {
-      return '<div class="linea"><div class="que">' + esc(p.nombre) + "<small>" +
-        esc(p.cat.charAt(0) + p.cat.slice(1).toLowerCase()) + (p.oculto ? " · oculto" : "") + "</small></div>" +
-        '<button data-ocultar="' + esc(p.cod) + '">' + (p.oculto ? "Mostrar" : "Ocultar") + "</button></div>";
-    }).join("") : '<div class="vacio">Todavía no ha creado ninguno</div>';
   }
 
   function leerPresentaciones() {
@@ -881,18 +960,6 @@ td.n { text-align: right; white-space: nowrap; padding-left: 8px; }
     if (!guardar()) { datos.productos.pop(); alert("No se pudo guardar el producto."); return; }
     categoriaActiva = producto.cat;
     despuesDeCambiarProducto(producto.nombre + " creado. Ya se puede vender y contar.");
-  });
-
-  $("np-lista").addEventListener("click", function (e) {
-    var b = e.target.closest("button[data-ocultar]");
-    if (!b) return;
-    var p = buscarProducto(b.dataset.ocultar);
-    p.oculto = !p.oculto;
-    if (!guardar()) { p.oculto = !p.oculto; alert("No se pudo guardar."); return; }
-    recalcularProductos();
-    pintarCategorias();
-    pintarProductos();
-    pintarPropios();
   });
 
   function pintarBarra() {
@@ -1365,9 +1432,91 @@ td.n { text-align: right; white-space: nowrap; padding-left: 8px; }
 
   $("fecha-inv").addEventListener("change", pintarInventario);
 
+  // ---------------------------------------------------------------- como se ve el inventario
+  // La plantilla se escribe a gusto; la vista de abajo la llena con el
+  // inventario del dia del informe mientras se escribe.
+  function informe() {
+    var fecha = $("fecha-inv").value || hoy();
+    return { fecha: fecha, inv: L.inventarioDia(datos, fecha, productos) };
+  }
+
+  function pintarPlantilla() {
+    var d = informe();
+    var res = L.renderizarInventario($("plantilla").value, productos, d.inv, d.fecha);
+    $("pl-vista").textContent = res.texto || "(vacío)";
+    $("pl-avisos").innerHTML =
+      (res.desconocidas.length ? '<div class="aviso mal">No entiendo ' + esc(res.desconocidas.join(", ")) +
+        ". Revise que el nombre esté como en la lista de productos (o use «Insertar»).</div>" : "") +
+      (res.agregados.length ? '<div class="aviso ok">No están en el mensaje y salen al final, como siempre: ' +
+        esc(res.agregados.join(", ")) + ". Con «Insertar» los acomoda donde quiera.</div>" : "");
+    // Lo primero que se ofrece para insertar es lo que falta.
+    if (res.agregados.length && $("pl-producto").dataset.tocado !== "1") {
+      var falta = productos.filter(function (p) { return p.nombre === res.agregados[0]; })[0];
+      if (falta) $("pl-producto").value = falta.cod;
+    }
+  }
+
+  $("abrir-plantilla").addEventListener("click", function () {
+    var d = informe();
+    $("plantilla").value = datos.plantillaInventario || L.plantillaPorDefecto(productos, d.inv);
+    $("pl-producto").innerHTML = visibles().map(function (p) {
+      return '<option value="' + esc(p.cod) + '">' + esc(p.nombre) + "</option>";
+    }).join("");
+    $("pl-producto").dataset.tocado = "";
+    $("hoja-plantilla").hidden = false;
+    pintarPlantilla();
+  });
+
+  $("plantilla").addEventListener("input", pintarPlantilla);
+  $("pl-producto").addEventListener("change", function () { this.dataset.tocado = "1"; });
+
+  // Pone las lineas del producto, en el formato de siempre, donde esta el cursor.
+  $("pl-insertar").addEventListener("click", function () {
+    var p = buscarProducto($("pl-producto").value);
+    var area = $("plantilla");
+    var texto = L.lineasProducto(p, informe().inv[p.cod]).join("\n");
+    var desde = area.selectionStart, hasta = area.selectionEnd, v = area.value;
+    var antes = v.slice(0, desde), despues = v.slice(hasta);
+    if (antes && !/\n$/.test(antes)) texto = "\n" + texto;
+    if (despues && !/^\n/.test(despues)) texto += "\n";
+    area.value = antes + texto + despues;
+    area.selectionStart = area.selectionEnd = (antes + texto).length;
+    area.focus();
+    pintarPlantilla();
+  });
+
+  $("pl-guardar").addEventListener("click", function () {
+    var texto = $("plantilla").value.replace(/\r\n?/g, "\n");
+    var anterior = datos.plantillaInventario;
+    // Vacia, o igual a la de siempre, es la de siempre: esa se sigue armando
+    // sola cuando cambian los productos.
+    var siempre = L.plantillaPorDefecto(productos, informe().inv);
+    datos.plantillaInventario = !texto.trim() || texto === siempre ? null : texto;
+    if (!guardar()) { datos.plantillaInventario = anterior; alert("No se pudo guardar."); return; }
+    $("hoja-plantilla").hidden = true;
+    aviso(datos.plantillaInventario ? "Mensaje guardado" : "Se usa el formato de siempre");
+  });
+
+  $("pl-siempre").addEventListener("click", function () {
+    if (datos.plantillaInventario && !confirm("¿Volver al formato de siempre? Se pierde lo que escribió.")) return;
+    var anterior = datos.plantillaInventario;
+    datos.plantillaInventario = null;
+    if (!guardar()) { datos.plantillaInventario = anterior; alert("No se pudo guardar."); return; }
+    $("plantilla").value = L.plantillaPorDefecto(productos, informe().inv);
+    pintarPlantilla();
+    aviso("Se usa el formato de siempre");
+  });
+
+  $("cerrar-plantilla").addEventListener("click", function () {
+    var guardada = datos.plantillaInventario || L.plantillaPorDefecto(productos, informe().inv);
+    if ($("plantilla").value.replace(/\r\n?/g, "\n") !== guardada &&
+        !confirm("¿Cerrar sin guardar? Se pierde lo que cambió.")) return;
+    $("hoja-plantilla").hidden = true;
+  });
+
   $("compartir-inv").addEventListener("click", function () {
     var fecha = $("fecha-inv").value || hoy();
-    var texto = L.textoInventario(productos, L.inventarioDia(datos, fecha, productos), fecha);
+    var texto = L.textoInventario(productos, L.inventarioDia(datos, fecha, productos), fecha, datos.plantillaInventario);
     if (!texto) { aviso("No hay inventario registrado todavía"); return; }
     compartir(texto);
   });
@@ -1452,7 +1601,7 @@ td.n { text-align: right; white-space: nowrap; padding-left: 8px; }
   // solo mensaje para no mandar uno y olvidar el otro.
   $("compartir").addEventListener("click", function () {
     var fecha = $("fecha-cierre").value || hoy();
-    var inventario = L.textoInventario(productos, L.inventarioDia(datos, fecha, productos), fecha);
+    var inventario = L.textoInventario(productos, L.inventarioDia(datos, fecha, productos), fecha, datos.plantillaInventario);
     compartir(L.textoCierre(resumenActual(), contado()) + (inventario ? "\n\n" + inventario : ""));
   });
 

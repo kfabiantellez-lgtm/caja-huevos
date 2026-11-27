@@ -281,6 +281,9 @@
       (obj.precios === undefined || (typeof obj.precios === "object" && obj.precios !== null)) &&
       (obj.productos === undefined || Array.isArray(obj.productos)) &&
       (obj.orden === undefined || (typeof obj.orden === "object" && obj.orden !== null)) &&
+      (obj.quitados === undefined || Array.isArray(obj.quitados)) &&
+      (obj.plantillaInventario === undefined || obj.plantillaInventario === null ||
+       typeof obj.plantillaInventario === "string") &&
       (obj.cambiosCatalogo === undefined || (typeof obj.cambiosCatalogo === "object" && obj.cambiosCatalogo !== null));
   }
 
@@ -293,6 +296,8 @@
     if (!obj.productos) obj.productos = [];
     if (!obj.cambiosCatalogo) obj.cambiosCatalogo = {};
     if (!obj.orden) obj.orden = {};
+    if (!obj.quitados) obj.quitados = [];
+    if (obj.plantillaInventario === undefined) obj.plantillaInventario = null;
     if (obj.ultimoRespaldo === undefined) obj.ultimoRespaldo = null;
     return obj;
   }
@@ -341,8 +346,7 @@
   //
   // - El codigo es "CEL1", "CEL2"...: un prefijo que el catalogo no usa, para
   //   que un producto del celular nunca se confunda con uno de la base.
-  // - No se borran, se OCULTAN: un producto con ventas guardadas tiene que
-  //   seguir existiendo para que el historial y el inventario se lean bien.
+  // - Se pueden QUITAR (los del catalogo tambien, ver quitarProducto).
   // - Contando suelto, se muestra en su presentacion mas pequena.
   //
   // Las presentaciones de cualquier producto se pueden cambiar despues. Las
@@ -350,11 +354,19 @@
   // catalogo.js, como los precios: lo decidido en la tienda manda.
   // ===================================================================
 
-  function unirProductos(catalogo, propios, cambios) {
+  // quitados: los codigos del catalogo que se quitaron en este celular. Salen
+  // marcados oculto, como los propios quitados.
+  function unirProductos(catalogo, propios, cambios, quitados) {
     cambios = cambios || {};
+    quitados = quitados || [];
     var base = catalogo.map(function (p) {
       var c = cambios[p.cod];
-      return c ? { cod: p.cod, cat: p.cat, nombre: p.nombre, pres: c.pres, porPres: c.porPres, cambiado: true } : p;
+      var unido = c ? { cod: p.cod, cat: p.cat, nombre: p.nombre, pres: c.pres, porPres: c.porPres, cambiado: true } : p;
+      if (quitados.indexOf(p.cod) < 0) return unido;
+      var copia = {};
+      Object.keys(unido).forEach(function (k) { copia[k] = unido[k]; });
+      copia.oculto = true;
+      return copia;
     });
     var cats = [];
     base.concat(propios).forEach(function (p) { if (cats.indexOf(p.cat) < 0) cats.push(p.cat); });
@@ -396,7 +408,10 @@
     if (!nombre) return "Escriba el nombre del producto.";
     if (!normalizarTexto(nuevo.cat)) return "Escoja o escriba la categoría.";
     for (var i = 0; i < todos.length; i++) {
-      if (todos[i].nombre.toUpperCase() === nombre) return "Ya existe un producto llamado " + nombre + ".";
+      if (todos[i].nombre.toUpperCase() !== nombre) continue;
+      return todos[i].oculto
+        ? "Ya existe un producto llamado " + nombre + ", pero está quitado. Vuelva a mostrarlo desde «Ordenar o quitar»."
+        : "Ya existe un producto llamado " + nombre + ".";
     }
     return validarPresentaciones(nuevo.pres);
   }
@@ -435,6 +450,49 @@
     if (typeof nuevo.porPres === "boolean") producto.porPres = nuevo.porPres;
     datos.productos.push(producto);
     return producto;
+  }
+
+  // QUITAR UN PRODUCTO. Lo que pide la tienda es que deje de salir: para
+  // vender, para contar y en el inventario de WhatsApp. Las ventas viejas no
+  // se tocan (guardan su nombre), asi que el cierre de esos dias sigue igual.
+  //
+  // - Uno creado en el celular que nunca se vendio ni se conto se BORRA de
+  //   verdad, con sus precios y su lugar en el orden: no deja nada que leer.
+  // - Uno con historia, o uno del catalogo, se marca quitado y se puede
+  //   volver a mostrar. Uno del catalogo no se puede borrar: catalogo.js lo
+  //   volveria a traer. Se guarda su codigo en datos.quitados.
+  //
+  // Devuelve "borrado" u "oculto".
+  function tieneHistoria(datos, cod) {
+    return datos.ventas.some(function (v) { return v.items.some(function (it) { return it.cod === cod; }); }) ||
+      datos.movimientos.some(function (m) { return m.cod === cod; });
+  }
+
+  function quitarProducto(datos, producto) {
+    var cod = producto.cod;
+    if (producto.propio && !tieneHistoria(datos, cod)) {
+      datos.productos = datos.productos.filter(function (p) { return p.cod !== cod; });
+      Object.keys(datos.precios).forEach(function (k) { if (k.indexOf(cod + "|") === 0) delete datos.precios[k]; });
+      Object.keys(datos.orden).forEach(function (c) {
+        datos.orden[c] = datos.orden[c].filter(function (x) { return x !== cod; });
+        if (!datos.orden[c].length) delete datos.orden[c];
+      });
+      return "borrado";
+    }
+    if (producto.propio) {
+      datos.productos.forEach(function (p) { if (p.cod === cod) p.oculto = true; });
+    } else if (datos.quitados.indexOf(cod) < 0) {
+      datos.quitados.push(cod);
+    }
+    return "oculto";
+  }
+
+  function mostrarProducto(datos, producto) {
+    if (producto.propio) {
+      datos.productos.forEach(function (p) { if (p.cod === producto.cod) p.oculto = false; });
+    } else {
+      datos.quitados = datos.quitados.filter(function (c) { return c !== producto.cod; });
+    }
   }
 
   // cambio = { pres: filas del formulario, porPres }. Los del celular se
@@ -834,33 +892,73 @@
     return orden;
   }
 
-  // Lo que va despues del "=", o una fila por presentacion si tiene varias.
-  function valorInventario(producto, r) {
-    if (!r.pres) return { valor: textoSuelto(producto, r.final) };
-    var filas = filasPorPresentacion(producto, r.pres.final);
-    return filas.length === 1 ? { valor: String(filas[0].n) } : { filas: filas };
-  }
-
-  // El inventario que se manda por WhatsApp: SOLO con cuanto hay, en el
-  // formato en que se mandaba a mano. Lo vendido y los ajustes se ven en la
-  // pantalla; a quien lo recibe le interesa lo que queda.
+  // ===================================================================
+  // EL INVENTARIO QUE SE MANDA POR WHATSAPP
+  //
+  // Sale de una PLANTILLA: un texto que se escribe como se quiera, donde lo
+  // que va entre llaves se cambia por lo que hay:
+  //
+  //   {fecha}               la fecha del informe
+  //   {TIPO A}              lo que hay, como se cuenta: "45q - 16u", "7"
+  //   {CAFE DORADO: LB}     cuantas bolsas de esa presentacion (vale "LB" o
+  //                         "Libra"; solo en lo que se cuenta por presentacion)
+  //
+  // Mayusculas y tildes no importan. Si no se escribe ninguna, se usa la de
+  // siempre, que se arma sola con lo que tiene inventario (plantillaPorDefecto),
+  // en el formato en que se mandaba a mano:
   //
   //   Tipo A               "X" y "X CRIOLLO" van juntos
-  //   Normal = 45q - 16u
-  //   Criollo = 3u
-  //   Leche = 7            una sola presentacion
+  //   Normal = {TIPO A}
+  //   Criollo = {TIPO A CRIOLLO}
+  //   Leche = {LECHE}      una sola presentacion
   //   Cafe dorado          una fila por presentacion
-  //   LB = 0
-  //   1/4 = 6
+  //   LB = {CAFE DORADO: LB}
   //
-  // Sale todo lo que ya tiene inventario aunque este en cero: el cero dice
-  // que se acabo. Lo que nunca se ha contado ni movido no sale, porque un
-  // cero ahi haria creer que no hay. Cada categoria va separada.
-  function textoInventario(productos, inv, fecha) {
+  // Reglas al llenarla (renderizarInventario):
+  // - Lo que ya tiene inventario sale aunque este en cero: el cero dice que
+  //   se acabo. Lo que nunca se ha contado dice "sin contar" (un cero haria
+  //   creer que no hay).
+  // - La linea de un producto QUITADO no sale: quitar es que deje de salir.
+  // - Un producto con inventario que la plantilla no nombra (uno nuevo) sale
+  //   al final en el formato de siempre, para que no se pierda en silencio.
+  //   Desde ahi se puede acomodar en la plantilla.
+  // - Lo que esta entre llaves y no se entiende se deja como esta, para que
+  //   se vea; la pantalla de la plantilla lo avisa antes de guardar.
+  // ===================================================================
+
+  function clave(t) {
+    return sinTildes(normalizarTexto(t));
+  }
+
+  function marca(producto, etiqueta) {
+    return "{" + producto.nombre + (etiqueta ? ": " + etiqueta : "") + "}";
+  }
+
+  // Las filas por presentacion de un producto (con o sin inventario), o
+  // null si se cuenta suelto.
+  function filasDe(producto, r) {
+    if (r && r.pres) return filasPorPresentacion(producto, r.pres.final);
+    return !r && porPresentacion(producto) ? filasPorPresentacion(producto, {}) : null;
+  }
+
+  // Las lineas de un producto en el formato de siempre, con marcas en vez de
+  // cantidades: "Leche = {LECHE}", o el nombre y una fila por presentacion.
+  function lineasProducto(producto, r) {
+    var filas = filasDe(producto, r);
+    if (filas && filas.length > 1) {
+      return [nombreBonito(producto.nombre)].concat(filas.map(function (f) {
+        return f.etiqueta + " = " + marca(producto, f.etiqueta);
+      }));
+    }
+    return [nombreBonito(producto.nombre) + " = " + marca(producto)];
+  }
+
+  // El cuerpo de la plantilla de siempre (sin el titulo) para estos productos.
+  function cuerpoPorDefecto(productos, inv) {
     var visibles = productos.filter(function (p) { return !p.oculto; });
     var porNombre = {};
     visibles.forEach(function (p) { porNombre[p.nombre] = p; });
-    var valor = function (p) { return p && inv[p.cod] ? valorInventario(p, inv[p.cod]) : null; };
+    var sencillo = function (p) { return lineasProducto(p, inv[p.cod]).length === 1; };
     var lineas = [];
     var hecho = {};
     var catActual = null;
@@ -868,28 +966,106 @@
       if (hecho[p.cod]) return;
       var normal = / CRIOLLO$/.test(p.nombre) && porNombre[p.nombre.replace(/ CRIOLLO$/, "")] || p;
       var criollo = porNombre[normal.nombre + " CRIOLLO"];
-      var a = valor(normal), b = valor(criollo);
+      var a = inv[normal.cod], b = criollo && inv[criollo.cod];
       var bloque = [];
-      if (criollo && (!a || a.valor) && (!b || b.valor)) {
+      if (criollo && (!a || sencillo(normal)) && (!b || sencillo(criollo))) {
         hecho[normal.cod] = hecho[criollo.cod] = true;
         if (a || b) bloque.push(nombreBonito(normal.nombre));
-        if (a) bloque.push("Normal = " + a.valor);
-        if (b) bloque.push("Criollo = " + b.valor);
+        if (a) bloque.push("Normal = " + marca(normal));
+        if (b) bloque.push("Criollo = " + marca(criollo));
       } else {
         hecho[p.cod] = true;
-        var v = valor(p);
-        if (v && v.valor) bloque.push(nombreBonito(p.nombre) + " = " + v.valor);
-        else if (v) {
-          bloque.push(nombreBonito(p.nombre));
-          v.filas.forEach(function (f) { bloque.push(f.etiqueta + " = " + f.n); });
-        }
+        if (inv[p.cod]) bloque = lineasProducto(p, inv[p.cod]);
       }
       if (!bloque.length) return;
       if (catActual !== null && p.cat !== catActual) lineas.push("");
       catActual = p.cat;
       lineas = lineas.concat(bloque);
     });
-    return lineas.length ? "*Inventario " + fecha + "*\n\n" + lineas.join("\n") : "";
+    return lineas;
+  }
+
+  // La plantilla de siempre. Vacia si nada tiene inventario todavia.
+  function plantillaPorDefecto(productos, inv) {
+    var lineas = cuerpoPorDefecto(productos, inv);
+    return lineas.length ? "*Inventario {fecha}*\n\n" + lineas.join("\n") : "";
+  }
+
+  // Lo que va en lugar de una marca. Devuelve {texto} y, si la marca es de
+  // un producto, {producto}; si no se entiende, {desconocida: true}.
+  function resolverMarca(dentro, porClave, inv, fecha) {
+    var partes = dentro.split(":");
+    if (partes.length === 1 && clave(dentro) === "fecha") return { texto: fecha };
+    var producto = porClave[clave(partes[0])];
+    if (!producto || partes.length > 2) return { desconocida: true };
+    var r = inv[producto.cod];
+    if (partes.length === 1) {
+      if (!r) return { producto: producto, texto: "sin contar" };
+      var filas = filasDe(producto, r);
+      if (!filas || filas.length === 1) {
+        return { producto: producto, texto: filas ? String(filas[0].n) : textoSuelto(producto, r.final) };
+      }
+      return { producto: producto, texto: filas.map(function (f) { return f.etiqueta + " " + f.n; }).join(" · ") };
+    }
+    var buscada = clave(partes[1]);
+    var filasP = filasDe(producto, r);
+    if (!filasP) return { desconocida: true };
+    // Vale el nombre ("Libra") o la etiqueta ("LB"); tambien una presentacion
+    // quitada que aun tiene bolsas contadas (sale en las filas).
+    for (var i = 0; i < producto.pres.length; i++) {
+      var pr = producto.pres[i];
+      if (clave(pr.nombre) === buscada || clave(etiquetaPres(pr.nombre)) === buscada) {
+        return { producto: producto, texto: r ? String(r.pres.final[idPres(pr)] || 0) : "sin contar" };
+      }
+    }
+    for (var j = 0; j < filasP.length; j++) {
+      if (clave(filasP[j].etiqueta) === buscada) return { producto: producto, texto: String(filasP[j].n) };
+    }
+    return { desconocida: true };
+  }
+
+  // Llena la plantilla. Devuelve el texto, las marcas que no se entendieron
+  // y los productos que no nombra y se agregaron al final.
+  function renderizarInventario(plantilla, productos, inv, fecha) {
+    var porClave = {};
+    productos.forEach(function (p) { porClave[clave(p.nombre)] = p; });
+    var nombrados = {};
+    var desconocidas = [];
+    var lineas = [];
+    String(plantilla || "").replace(/\r\n?/g, "\n").split("\n").forEach(function (linea) {
+      var quitado = false;
+      var texto = linea.replace(/\{([^{}\n]+)\}/g, function (todo, dentro) {
+        var m = resolverMarca(dentro, porClave, inv, fecha);
+        if (m.desconocida) {
+          if (desconocidas.indexOf(todo) < 0) desconocidas.push(todo);
+          return todo;
+        }
+        if (m.producto) {
+          nombrados[m.producto.cod] = true;
+          if (m.producto.oculto) quitado = true;
+        }
+        return m.texto;
+      });
+      if (!quitado) lineas.push(texto);
+    });
+    var faltan = productos.filter(function (p) { return !p.oculto && inv[p.cod] && !nombrados[p.cod]; });
+    if (faltan.length) {
+      var extra = renderizarInventario(cuerpoPorDefecto(faltan, inv).join("\n"), faltan, inv, fecha).texto;
+      lineas.push("");
+      lineas.push(extra);
+    }
+    return {
+      texto: lineas.join("\n").replace(/^\n+|\n+$/g, ""),
+      desconocidas: desconocidas,
+      agregados: faltan.map(function (p) { return p.nombre; })
+    };
+  }
+
+  // El inventario de WhatsApp: con la plantilla escrita en el celular, o con
+  // la de siempre si no hay ninguna.
+  function textoInventario(productos, inv, fecha, plantilla) {
+    var usada = plantilla || plantillaPorDefecto(productos, inv);
+    return usada ? renderizarInventario(usada, productos, inv, fecha).texto : "";
   }
 
   var Logica = {
@@ -905,12 +1081,15 @@
     precioDe: precioDe, cambiarPrecio: cambiarPrecio, precioCambiado: precioCambiado,
     unirProductos: unirProductos, validarProducto: validarProducto, crearProducto: crearProducto,
     validarPresentaciones: validarPresentaciones, editarPresentaciones: editarPresentaciones,
+    quitarProducto: quitarProducto, mostrarProducto: mostrarProducto,
     MOTIVOS_SALIDA: MOTIVOS_SALIDA, presVenta: presVenta, idPres: idPres,
     porPresentacion: porPresentacion, presParaContar: presParaContar,
     textoConteo: textoConteo, unidadesDeCasillas: unidadesDeCasillas,
     inventarioDia: inventarioDia, textoStock: textoStock, textoMapa: textoMapa,
     stockNegativo: stockNegativo, detalleDia: detalleDia, textoMovimiento: textoMovimiento,
-    diferenciaConteo: diferenciaConteo, textoInventario: textoInventario
+    diferenciaConteo: diferenciaConteo, textoInventario: textoInventario,
+    plantillaPorDefecto: plantillaPorDefecto, renderizarInventario: renderizarInventario,
+    lineasProducto: lineasProducto
   };
 
   if (typeof module !== "undefined" && module.exports) module.exports = Logica;
