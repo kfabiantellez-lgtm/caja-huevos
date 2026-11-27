@@ -91,6 +91,34 @@
     return partes;
   }
 
+  // PAGO MIXTO: "le mando 10.000 por Bold y el resto en efectivo". Como en
+  // el escritorio, la venta guarda la lista de pagos y su medio se llama
+  // "Mixto (Bold + Efectivo)". Solo el efectivo admite vueltas: lo de Bold
+  // tiene que ser MENOS que la cuenta, y el resto es lo que va al cajon.
+  function errorMixto(total, montoBold) {
+    if (!(montoBold > 0)) return "Escriba cuánto paga con Bold.";
+    if (montoBold >= total) return "Con Bold paga " + pesos(montoBold) + ": eso ya cubre la cuenta. Escoja solo Bold.";
+    return null;
+  }
+
+  // Los pagos de una venta nueva: [{medio, monto}], que suman el total.
+  function armarPagos(total, medio, montoBold) {
+    if (medio !== "Mixto") return [{ medio: medio, monto: total }];
+    return [{ medio: "Bold", monto: montoBold }, { medio: "Efectivo", monto: total - montoBold }];
+  }
+
+  function nombreMedio(pagos) {
+    var medios = [];
+    pagos.forEach(function (p) { if (medios.indexOf(p.medio) < 0) medios.push(p.medio); });
+    return medios.length > 1 ? "Mixto (" + medios.join(" + ") + ")" : medios[0];
+  }
+
+  // Los pagos de cualquier venta. Las de un solo medio (todas las de antes
+  // del pago mixto) no traen lista: todo el total fue por su medio.
+  function pagosDe(v) {
+    return v.pagos && v.pagos.length ? v.pagos : [{ medio: v.medio, monto: v.total }];
+  }
+
   // Lo que hay que devolver. null si lo recibido no alcanza: la pantalla no
   // deja registrar una venta en efectivo pagada a medias.
   function cambio(total, recibido) {
@@ -106,9 +134,14 @@
   // (una venta vieja con Nequi): si se sumaran solo los de la lista, el
   // cierre de un dia viejo perderia plata.
   function resumenDia(ventas, gastos, fecha, base) {
+    // Una venta mixta suma cada parte a su medio (solo el efectivo va al
+    // cajon) y cuenta como una venta en cada medio que uso: en la app de
+    // Bold aparece como un cobro mas. mixtasPorMedio dice cuantas de esas
+    // fueron mixtas, para no creer que hubo mas ventas de las que hubo.
     var porMedio = {};
     var ventasPorMedio = {};
-    MEDIOS_PAGO.forEach(function (m) { porMedio[m] = 0; ventasPorMedio[m] = 0; });
+    var mixtasPorMedio = {};
+    MEDIOS_PAGO.forEach(function (m) { porMedio[m] = 0; ventasPorMedio[m] = 0; mixtasPorMedio[m] = 0; });
     var productos = {};
     var orden = [];
     var num = 0;
@@ -117,8 +150,16 @@
     delDia(ventas, fecha).forEach(function (v) {
       if (v.anulada) return;
       num++;
-      porMedio[v.medio] = (porMedio[v.medio] || 0) + v.total;
-      ventasPorMedio[v.medio] = (ventasPorMedio[v.medio] || 0) + 1;
+      var pagos = pagosDe(v);
+      var usados = {};
+      pagos.forEach(function (p) {
+        porMedio[p.medio] = (porMedio[p.medio] || 0) + p.monto;
+        usados[p.medio] = true;
+      });
+      Object.keys(usados).forEach(function (m) {
+        ventasPorMedio[m] = (ventasPorMedio[m] || 0) + 1;
+        mixtasPorMedio[m] = (mixtasPorMedio[m] || 0) + (pagos.length > 1 ? 1 : 0);
+      });
       totalDescuentos += v.descuento || 0;
       // Lo vendido por producto va con el descuento ya repartido: es lo que
       // de verdad se cobro, y asi la tabla suma lo mismo que el total.
@@ -148,6 +189,7 @@
       num: num,
       porMedio: porMedio,
       ventasPorMedio: ventasPorMedio,
+      mixtasPorMedio: mixtasPorMedio,
       totalVendido: totalVendido,
       totalDescuentos: totalDescuentos,
       totalGastos: totalGastos,
@@ -157,8 +199,10 @@
     };
   }
 
-  function textoVentas(n) {
-    return n + (n === 1 ? " venta" : " ventas");
+  // "3 ventas", "3 ventas, 1 mixta".
+  function textoVentas(n, mixtas) {
+    return n + (n === 1 ? " venta" : " ventas") +
+      (mixtas ? ", " + mixtas + (mixtas === 1 ? " mixta" : " mixtas") : "");
   }
 
   // El resumen que se manda por WhatsApp. Texto plano a proposito: se lee
@@ -170,7 +214,7 @@
       ""
     ];
     Object.keys(r.porMedio).forEach(function (m) {
-      lineas.push(m + " (" + textoVentas(r.ventasPorMedio[m]) + "): " + pesos(r.porMedio[m]));
+      lineas.push(m + " (" + textoVentas(r.ventasPorMedio[m], r.mixtasPorMedio[m]) + "): " + pesos(r.porMedio[m]));
     });
     lineas.push("*Total vendido: " + pesos(r.totalVendido) + "*");
     if (r.totalDescuentos) lineas.push("Descuentos dados: " + pesos(r.totalDescuentos));
@@ -204,13 +248,21 @@
   // en espanol abre en columnas sin preguntar. El descuento de la venta va
   // repartido por linea y "cobrado" es lo que de verdad entro; van al final
   // para no correr las columnas que ya existian.
+  // En una mixta, el medio dice cuanto fue por cada uno: el Excel no tiene
+  // otro lugar para la venta entera (las filas son por producto).
+  function textoMedioCsv(v) {
+    var pagos = pagosDe(v);
+    if (pagos.length < 2) return v.medio;
+    return "Mixto (" + pagos.map(function (p) { return p.medio + " " + p.monto; }).join(" + ") + ")";
+  }
+
   function csvDia(ventas, fecha) {
     var filas = [["venta", "fecha", "hora", "medio", "producto", "presentacion",
                   "cantidad", "precio", "subtotal", "anulada", "descuento", "cobrado"]];
     delDia(ventas, fecha).forEach(function (v) {
       var partes = repartirDescuento(v.items, v.descuento || 0);
       v.items.forEach(function (it, i) {
-        filas.push([v.num, v.fecha.slice(0, 10), v.fecha.slice(11, 16), v.medio,
+        filas.push([v.num, v.fecha.slice(0, 10), v.fecha.slice(11, 16), textoMedioCsv(v),
                     it.nombre, it.pres, it.cant, it.precio, it.cant * it.precio,
                     v.anulada ? "SI" : "NO", partes[i], it.cant * it.precio - partes[i]]);
       });
@@ -228,6 +280,7 @@
       (obj.movimientos === undefined || Array.isArray(obj.movimientos)) &&
       (obj.precios === undefined || (typeof obj.precios === "object" && obj.precios !== null)) &&
       (obj.productos === undefined || Array.isArray(obj.productos)) &&
+      (obj.orden === undefined || (typeof obj.orden === "object" && obj.orden !== null)) &&
       (obj.cambiosCatalogo === undefined || (typeof obj.cambiosCatalogo === "object" && obj.cambiosCatalogo !== null));
   }
 
@@ -239,6 +292,7 @@
     if (!obj.precios) obj.precios = {};
     if (!obj.productos) obj.productos = [];
     if (!obj.cambiosCatalogo) obj.cambiosCatalogo = {};
+    if (!obj.orden) obj.orden = {};
     if (obj.ultimoRespaldo === undefined) obj.ultimoRespaldo = null;
     return obj;
   }
@@ -749,6 +803,37 @@
     });
   }
 
+  // EL ORDEN A GUSTO. En la tienda se quiere a la mano lo que mas se vende.
+  // datos.orden = {categoria: [cod, cod...]}: como quedo cada categoria.
+  // Solo se guarda el orden, no los productos: uno que no este en la lista
+  // (uno nuevo, o del catalogo nuevo) va despues de los ordenados, en su
+  // orden de siempre. Cada categoria conserva su sitio en la lista.
+  function ordenarPorGusto(lista, orden) {
+    orden = orden || {};
+    var porCat = {};
+    lista.forEach(function (p, i) { (porCat[p.cat] = porCat[p.cat] || []).push({ p: p, i: i }); });
+    Object.keys(porCat).forEach(function (c) {
+      var guardado = orden[c] || [];
+      var pos = function (x) { var k = guardado.indexOf(x.p.cod); return k < 0 ? guardado.length + x.i : k; };
+      porCat[c].sort(function (a, b) { return pos(a) - pos(b); });
+    });
+    var siguiente = {};
+    return lista.map(function (p) {
+      siguiente[p.cat] = (siguiente[p.cat] || 0);
+      return porCat[p.cat][siguiente[p.cat]++].p;
+    });
+  }
+
+  // cods: la categoria como se ve ahora. Pasa el de la posicion "desde" a
+  // la posicion "hasta" y guarda la categoria entera en ese orden.
+  function moverProducto(orden, cat, cods, desde, hasta) {
+    var nueva = cods.slice();
+    if (hasta < 0 || hasta >= nueva.length || desde === hasta) return orden;
+    nueva.splice(hasta, 0, nueva.splice(desde, 1)[0]);
+    orden[cat] = nueva;
+    return orden;
+  }
+
   // Lo que va despues del "=", o una fila por presentacion si tiene varias.
   function valorInventario(producto, r) {
     if (!r.pres) return { valor: textoSuelto(producto, r.final) };
@@ -812,6 +897,8 @@
     fechaLocal: fechaLocal, horaLocal: horaLocal, pesos: pesos,
     agregarAlCarrito: agregarAlCarrito, totalCarrito: totalCarrito, cambio: cambio,
     errorDescuento: errorDescuento, repartirDescuento: repartirDescuento,
+    errorMixto: errorMixto, armarPagos: armarPagos, nombreMedio: nombreMedio, pagosDe: pagosDe,
+    textoVentas: textoVentas, ordenarPorGusto: ordenarPorGusto, moverProducto: moverProducto,
     buscarProductos: buscarProductos, presConStock: presConStock,
     resumenDia: resumenDia, textoCierre: textoCierre, csvDia: csvDia,
     respaldoValido: respaldoValido, normalizar: normalizar, siguienteSec: siguienteSec,

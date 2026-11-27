@@ -111,7 +111,7 @@ nav button.activo { color: var(--marca); font-weight: 700; }
 .precio-editable { border: 0; background: none; padding: 0; min-height: 0; color: var(--marca); text-decoration: underline dotted; }
 
 .medios { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
-#medios { grid-template-columns: 1fr 1fr; }
+#medios { grid-template-columns: repeat(3, 1fr); }
 #medios button { min-height: 56px; font-size: 18px; font-weight: 600; }
 .pregunta-medio { font-size: 16px; font-weight: 600; color: var(--texto); margin: 4px 0 8px; }
 .fila-cuenta { display: flex; justify-content: space-between; align-items: center; gap: 8px; color: var(--suave); margin: 6px 0; }
@@ -122,6 +122,18 @@ nav button.activo { color: var(--marca); font-weight: 700; }
 .buscador button { white-space: nowrap; }
 .buscador button.activo { background: var(--marca); color: var(--marca-texto); border-color: var(--marca); }
 .chips.apagados button.activo { background: var(--tarjeta); color: inherit; border-color: var(--borde); }
+.modo-orden .buscador { display: none; }
+.fila-orden {
+  display: flex; align-items: center; gap: 6px; background: var(--tarjeta);
+  border: 1px solid var(--borde); border-radius: 12px; padding: 4px 6px; margin: 6px 0;
+}
+.fila-orden .que { flex: 1; min-width: 0; font-weight: 600; }
+.fila-orden .asa {
+  touch-action: none; user-select: none; -webkit-user-select: none; cursor: grab;
+  font-size: 22px; line-height: 1; padding: 10px 12px; color: var(--suave);
+}
+.fila-orden button { min-width: 44px; padding: 6px; }
+.fila-orden.arrastrando { border-color: var(--marca); background: var(--marca-suave); box-shadow: 0 4px 14px rgba(0,0,0,.25); }
 .producto .cat { display: block; font-size: 12px; font-weight: 400; color: var(--suave); margin: -6px 0 6px; }
 .medios button.activo, .billetes button.activo { background: var(--marca); color: var(--marca-texto); border-color: var(--marca); }
 .billetes { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 8px; }
@@ -172,7 +184,12 @@ td.n { text-align: right; white-space: nowrap; padding-left: 8px; }
   <section id="vista-vender">
     <div class="fila-botones" style="margin:0 0 8px">
       <button id="modo-precios">Cambiar precios</button>
+      <button id="modo-orden">Ordenar</button>
       <button id="nuevo-producto">Producto nuevo</button>
+    </div>
+    <div id="aviso-orden" class="aviso ok" hidden>
+      Arrastre desde ☰ o use las flechas para poner arriba lo que más vende.
+      Se guarda solo, por categoría.
     </div>
     <div id="aviso-precios" class="aviso ok" hidden>
       Toque una presentación para cambiar su precio, o «Editar» para cambiar
@@ -336,9 +353,14 @@ td.n { text-align: right; white-space: nowrap; padding-left: 8px; }
     <div class="total"><span>A pagar</span><span id="total-carrito"></span></div>
     <div class="pregunta-medio">¿Cómo paga?</div>
     <div class="medios" id="medios"></div>
-    <div id="falta-medio" class="aviso mal">Escoja Efectivo o Bold para poder registrar la venta.</div>
+    <div id="zona-mixto" hidden>
+      <label for="monto-bold">¿Cuánto paga con Bold?</label>
+      <input id="monto-bold" inputmode="numeric" placeholder="Ej. 10000">
+      <div id="parte-efectivo"></div>
+    </div>
+    <div id="falta-medio" class="aviso mal"></div>
     <div id="zona-efectivo">
-      <label for="recibido">Recibido en efectivo</label>
+      <label for="recibido" id="titulo-recibido">Recibido en efectivo</label>
       <input id="recibido" inputmode="numeric" placeholder="Toque un billete o escriba">
       <div class="billetes" id="billetes"></div>
       <div id="vueltas"></div>
@@ -456,6 +478,27 @@ td.n { text-align: right; white-space: nowrap; padding-left: 8px; }
 
   function aPagar() { return L.totalCarrito(carrito) - descuento; }
 
+  // Lo que se ofrece al cobrar: los medios y, ademas, pagar una parte con
+  // Bold y el resto en efectivo.
+  var MEDIOS_COBRO = L.MEDIOS_PAGO.concat(["Mixto"]);
+  // En un pago mixto, lo que va por Bold. El resto es efectivo.
+  var montoBold = 0;
+
+  // Lo que se recibe en efectivo (y sobre lo que se dan vueltas): todo con
+  // Efectivo, el resto con Mixto, nada con Bold.
+  function efectivoACobrar() {
+    if (medio === "Efectivo") return aPagar();
+    if (medio === "Mixto" && !L.errorMixto(aPagar(), montoBold)) return aPagar() - montoBold;
+    return 0;
+  }
+
+  // Lo que falta para poder registrar, en palabras; null si nada.
+  function faltaParaCobrar() {
+    if (!medio) return "Escoja Efectivo, Bold o Mixto para poder registrar la venta.";
+    if (medio === "Mixto") return L.errorMixto(aPagar(), montoBold);
+    return null;
+  }
+
   // Lo escrito en el buscador. Buscando se mira en todas las categorias.
   var busqueda = "";
 
@@ -486,11 +529,30 @@ td.n { text-align: right; white-space: nowrap; padding-left: 8px; }
     if (activa) $("categorias").scrollLeft = activa.offsetLeft - 16;
   }
 
+  // Los visibles de la categoria escogida, en el orden que se les dio.
+  function deLaCategoria() {
+    return L.ordenarPorGusto(visibles(), datos.orden).filter(function (p) { return p.cat === categoriaActiva; });
+  }
+
+  // Ordenando se ven todos los de la categoria (aunque no haya), en filas
+  // cortas para que quepan en la pantalla y se puedan correr de una vez.
+  function pintarOrden() {
+    var lista = deLaCategoria();
+    $("productos").innerHTML = '<div id="lista-orden">' + lista.map(function (p, i) {
+      return '<div class="fila-orden" data-cod="' + esc(p.cod) + '">' +
+        '<span class="asa" aria-hidden="true">☰</span><span class="que">' + esc(p.nombre) + "</span>" +
+        '<button data-subir="' + i + '" aria-label="Subir"' + (i === 0 ? " disabled" : "") + ">↑</button>" +
+        '<button data-bajar="' + i + '" aria-label="Bajar"' + (i === lista.length - 1 ? " disabled" : "") + ">↓</button></div>";
+    }).join("") + "</div>" +
+      (datos.orden[categoriaActiva]
+        ? '<div class="fila-botones"><button class="peligro" data-orden-original>Volver al orden de siempre</button></div>' : "");
+  }
+
   function pintarProductos() {
+    if (modoOrden) { pintarOrden(); return; }
     var inv = L.inventarioDia(datos, hoy(), productos);
     var buscando = busqueda.trim() !== "";
-    var lista = buscando ? L.buscarProductos(visibles(), busqueda)
-      : visibles().filter(function (p) { return p.cat === categoriaActiva; });
+    var lista = buscando ? L.buscarProductos(L.ordenarPorGusto(visibles(), datos.orden), busqueda) : deLaCategoria();
     // Cambiando precios se ve todo: a lo que se acabo tambien se le cambia
     // el precio para cuando vuelva a llegar.
     var filtrar = soloHay && !modoPrecios;
@@ -529,13 +591,19 @@ td.n { text-align: right; white-space: nowrap; padding-left: 8px; }
       (np ? "; " + np + (np === 1 ? " producto creado" : " productos creados") + " aquí" : "") + ".";
   }
 
+  // Cambiar precios y Ordenar no van juntos: entrar a uno sale del otro.
   var modoPrecios = false;
+  var modoOrden = false;
 
-  function pintarModoPrecios() {
-    $("modo-precios").textContent = modoPrecios ? "Listo, volver a vender" : "Cambiar precios";
+  function pintarModos() {
+    $("modo-precios").textContent = modoPrecios ? "Listo" : "Cambiar precios";
     $("modo-precios").className = modoPrecios ? "primario" : "";
     $("aviso-precios").hidden = !modoPrecios;
     $("vista-vender").classList.toggle("modo-precios", modoPrecios);
+    $("modo-orden").textContent = modoOrden ? "Listo" : "Ordenar";
+    $("modo-orden").className = modoOrden ? "primario" : "";
+    $("aviso-orden").hidden = !modoOrden;
+    $("vista-vender").classList.toggle("modo-orden", modoOrden);
   }
 
   function editarPrecio(p, pr) {
@@ -556,9 +624,94 @@ td.n { text-align: right; white-space: nowrap; padding-left: 8px; }
 
   $("modo-precios").addEventListener("click", function () {
     modoPrecios = !modoPrecios;
-    pintarModoPrecios();
+    modoOrden = false;
+    pintarModos();
     pintarProductos();
   });
+
+  $("modo-orden").addEventListener("click", function () {
+    modoOrden = !modoOrden;
+    modoPrecios = false;
+    // Se ordena por categoria: lo buscado se deja.
+    busqueda = "";
+    $("buscar").value = "";
+    pintarModos();
+    pintarCategorias();
+    pintarProductos();
+  });
+
+  // Pasa el producto de la posicion "desde" a "hasta" en la categoria
+  // escogida y lo guarda. Si no se pudo guardar, queda como estaba.
+  function moverEnCategoria(desde, hasta) {
+    var antes = JSON.stringify(datos.orden);
+    var cods = deLaCategoria().map(function (p) { return p.cod; });
+    L.moverProducto(datos.orden, categoriaActiva, cods, desde, hasta);
+    if (!guardar()) { datos.orden = JSON.parse(antes); alert("No se pudo guardar el orden."); }
+    pintarProductos();
+  }
+
+  $("productos").addEventListener("click", function (e) {
+    if (!modoOrden) return;
+    var b = e.target.closest("button");
+    if (!b) return;
+    if (b.dataset.subir !== undefined) moverEnCategoria(+b.dataset.subir, +b.dataset.subir - 1);
+    if (b.dataset.bajar !== undefined) moverEnCategoria(+b.dataset.bajar, +b.dataset.bajar + 1);
+    if (b.dataset.ordenOriginal !== undefined) {
+      var antes = JSON.stringify(datos.orden);
+      delete datos.orden[categoriaActiva];
+      if (!guardar()) { datos.orden = JSON.parse(antes); alert("No se pudo guardar."); }
+      pintarProductos();
+    }
+  });
+
+  // ARRASTRAR desde ☰. La fila que se arrastra nunca se saca de la pagina:
+  // son las vecinas las que se corren, una por una, cuando el dedo pasa la
+  // mitad de ellas. (Sacarla y volverla a poner le quita el dedo en algunos
+  // celulares.) Al soltar, el orden de las filas es el nuevo orden.
+  var arrastre = null;
+
+  function filasOrden() {
+    return Array.prototype.slice.call(document.querySelectorAll("#lista-orden .fila-orden"));
+  }
+
+  $("productos").addEventListener("pointerdown", function (e) {
+    var asa = e.target.closest(".asa");
+    if (!asa || !modoOrden) return;
+    e.preventDefault();
+    var fila = asa.closest(".fila-orden");
+    arrastre = { fila: fila, desde: filasOrden().indexOf(fila) };
+    fila.classList.add("arrastrando");
+  });
+
+  document.addEventListener("pointermove", function (e) {
+    if (!arrastre) return;
+    e.preventDefault();
+    var fila = arrastre.fila;
+    var antes = fila.previousElementSibling, despues = fila.nextElementSibling, r;
+    while (antes && e.clientY < (r = antes.getBoundingClientRect()).top + r.height / 2) {
+      antes.before(fila);
+      antes = fila.previousElementSibling;
+    }
+    while (despues && e.clientY > (r = despues.getBoundingClientRect()).top + r.height / 2) {
+      despues.after(fila);
+      despues = fila.nextElementSibling;
+    }
+    // Cerca del borde de la pantalla, la pagina se corre sola.
+    if (e.clientY < 90) window.scrollBy(0, -12);
+    if (e.clientY > window.innerHeight - 150) window.scrollBy(0, 12);
+  }, { passive: false });
+
+  function soltar() {
+    if (!arrastre) return;
+    var fila = arrastre.fila;
+    var hasta = filasOrden().indexOf(fila);
+    fila.classList.remove("arrastrando");
+    var desde = arrastre.desde;
+    arrastre = null;
+    if (hasta !== desde) moverEnCategoria(desde, hasta);
+  }
+  document.addEventListener("pointerup", soltar);
+  document.addEventListener("pointercancel", soltar);
 
   $("buscar").addEventListener("input", function () {
     busqueda = this.value;
@@ -772,25 +925,38 @@ td.n { text-align: right; white-space: nowrap; padding-left: 8px; }
         "<button data-quitar-descuento>Quitar</button></div>"
       : '<div class="fila-cuenta"><span></span><button data-descuento>Aplicar descuento</button></div>';
     $("total-carrito").textContent = L.pesos(aPagar());
-    $("medios").innerHTML = L.MEDIOS_PAGO.map(function (m) {
+    $("medios").innerHTML = MEDIOS_COBRO.map(function (m) {
       return '<button data-medio="' + m + '"' + (m === medio ? ' class="activo"' : "") + ">" + m + "</button>";
     }).join("");
-    $("falta-medio").hidden = medio !== null;
-    $("registrar").disabled = medio === null;
-    $("zona-efectivo").hidden = medio !== "Efectivo";
     $("billetes").innerHTML = '<button data-billete="exacto">Exacto</button>' +
       L.BILLETES.map(function (b) {
         return '<button data-billete="' + b + '">' + L.pesos(b) + "</button>";
       }).join("");
-    pintarVueltas();
+    pintarCobro();
     pintarBarra();
   }
 
+  // Lo que depende del medio escogido. Va aparte de pintarCarrito para que
+  // escribir lo de Bold no vuelva a armar la hoja (y no se pierda el foco).
+  function pintarCobro() {
+    var falta = faltaParaCobrar();
+    $("falta-medio").textContent = falta || "";
+    $("falta-medio").hidden = !falta;
+    $("registrar").disabled = !!falta;
+    $("zona-mixto").hidden = medio !== "Mixto";
+    $("parte-efectivo").innerHTML = medio === "Mixto" && !falta
+      ? '<div class="aviso ok">Bold ' + L.pesos(montoBold) + " + <b>efectivo " + L.pesos(efectivoACobrar()) + "</b></div>" : "";
+    $("zona-efectivo").hidden = !efectivoACobrar();
+    $("titulo-recibido").textContent = medio === "Mixto"
+      ? "Recibido en efectivo (son " + L.pesos(efectivoACobrar()) + ")" : "Recibido en efectivo";
+    pintarVueltas();
+  }
+
   function pintarVueltas() {
-    var total = aPagar();
+    var total = efectivoACobrar();
     var recibido = numero($("recibido").value);
     var caja = $("vueltas");
-    if (medio !== "Efectivo" || !recibido) { caja.innerHTML = ""; return; }
+    if (!total || !recibido) { caja.innerHTML = ""; return; }
     var c = L.cambio(total, recibido);
     caja.innerHTML = c === null
       ? '<div class="aviso mal">Faltan ' + L.pesos(total - recibido) + "</div>"
@@ -802,14 +968,17 @@ td.n { text-align: right; white-space: nowrap; padding-left: 8px; }
 
   function registrarVenta() {
     if (!carrito.length) return;
-    if (!medio) { aviso("Escoja cómo paga: Efectivo o Bold"); return; }
+    var falta = faltaParaCobrar();
+    if (falta) { aviso(falta); return; }
     var subtotal = L.totalCarrito(carrito);
     var total = subtotal - descuento;
+    var enEfectivo = efectivoACobrar();
     var recibido = numero($("recibido").value);
-    if (medio === "Efectivo" && recibido && L.cambio(total, recibido) === null) {
-      aviso("Lo recibido no alcanza para el total");
+    if (enEfectivo && recibido && L.cambio(enEfectivo, recibido) === null) {
+      aviso("Lo recibido en efectivo no alcanza");
       return;
     }
+    var pagos = L.armarPagos(total, medio, montoBold);
     var venta = {
       num: datos.siguienteNum,
       sec: L.siguienteSec(datos),
@@ -820,10 +989,13 @@ td.n { text-align: right; white-space: nowrap; padding-left: 8px; }
       subtotal: subtotal,
       descuento: descuento,
       total: total,
-      medio: medio,
-      recibido: medio === "Efectivo" ? (recibido || total) : total,
+      medio: L.nombreMedio(pagos),
+      // recibido: el efectivo que entrego el cliente (sobre el se dan vueltas).
+      recibido: enEfectivo ? (recibido || enEfectivo) : total,
       anulada: false
     };
+    // Solo la mixta lleva la lista: las de un medio se leen como siempre.
+    if (pagos.length > 1) venta.pagos = pagos;
     datos.ventas.push(venta);
     datos.siguienteNum++;
     if (!guardar()) {
@@ -834,10 +1006,12 @@ td.n { text-align: right; white-space: nowrap; padding-left: 8px; }
       alert("No se pudo guardar la venta en el celular. No quedó registrada.");
       return;
     }
-    var vueltas = venta.recibido - total;
+    var vueltas = enEfectivo ? venta.recibido - enEfectivo : 0;
     carrito = [];
     medio = null;
     descuento = 0;
+    montoBold = 0;
+    $("monto-bold").value = "";
     $("recibido").value = "";
     cerrarCarrito();
     pintarBarra();
@@ -858,7 +1032,8 @@ td.n { text-align: right; white-space: nowrap; padding-left: 8px; }
 
   $("productos").addEventListener("click", function (e) {
     var b = e.target.closest("button");
-    if (!b) return;
+    // Ordenando, los botones son las flechas (los atiende su propio manejador).
+    if (!b || modoOrden) return;
     if (b.dataset.editar) { abrirEditar(b.dataset.editar); return; }
     var p = buscarProducto(b.dataset.cod);
     var pr = p.pres[+b.dataset.i];
@@ -920,19 +1095,29 @@ td.n { text-align: right; white-space: nowrap; padding-left: 8px; }
     if (!b) return;
     medio = b.dataset.medio;
     pintarCarrito();
+    if (medio === "Mixto" && !montoBold) $("monto-bold").focus();
+  });
+
+  $("monto-bold").addEventListener("input", function () {
+    montoBold = numero(this.value);
+    pintarCobro();
   });
 
   $("billetes").addEventListener("click", function (e) {
     var b = e.target.closest("button");
     if (!b) return;
-    $("recibido").value = b.dataset.billete === "exacto" ? aPagar() : b.dataset.billete;
+    $("recibido").value = b.dataset.billete === "exacto" ? efectivoACobrar() : b.dataset.billete;
     pintarVueltas();
   });
 
   $("recibido").addEventListener("input", pintarVueltas);
   $("registrar").addEventListener("click", registrarVenta);
   $("vaciar").addEventListener("click", function () {
-    if (confirm("¿Vaciar la venta?")) { carrito = []; medio = null; descuento = 0; pintarCarrito(); }
+    if (confirm("¿Vaciar la venta?")) {
+      carrito = []; medio = null; descuento = 0; montoBold = 0;
+      $("monto-bold").value = "";
+      pintarCarrito();
+    }
   });
 
   // ---------------------------------------------------------------- el dia
@@ -954,6 +1139,8 @@ td.n { text-align: right; white-space: nowrap; padding-left: 8px; }
         "</b></div><ul>" + v.items.map(function (it) {
           return "<li>" + it.cant + " × " + esc(it.nombre) + " (" + esc(it.pres) + ") " + L.pesos(it.cant * it.precio) + "</li>";
         }).join("") + "</ul>" +
+        (v.pagos ? "<small>" + v.pagos.map(function (p) { return esc(p.medio) + " " + L.pesos(p.monto); }).join(" + ") +
+          "</small><br>" : "") +
         (v.descuento ? "<small>Descuento −" + L.pesos(v.descuento) + "</small><br>" : "") +
         (v.anulada ? "<small>Anulada" + (v.motivo ? ": " + esc(v.motivo) : "") + "</small>" :
           '<button class="peligro" data-anular-venta="' + v.num + '">Anular venta</button>') + "</div>";
@@ -1208,10 +1395,9 @@ td.n { text-align: right; white-space: nowrap; padding-left: 8px; }
       t("Ventas", r.num) + t("Total vendido", L.pesos(r.totalVendido)) +
       // Cuantas ventas fueron por cada medio, para cruzarlas con las que
       // muestra la app de Bold. Primero Efectivo y Bold, despues cualquier
-      // medio viejo que aparezca ese dia.
+      // medio viejo que aparezca ese dia. Una mixta cuenta en los dos.
       Object.keys(r.porMedio).map(function (m) {
-        var n = r.ventasPorMedio[m];
-        return t(esc(m) + " · " + n + (n === 1 ? " venta" : " ventas"), L.pesos(r.porMedio[m]));
+        return t(esc(m) + " · " + L.textoVentas(r.ventasPorMedio[m], r.mixtasPorMedio[m]), L.pesos(r.porMedio[m]));
       }).join("") +
       (r.totalDescuentos ? t("Descuentos dados", L.pesos(r.totalDescuentos)) : "") +
       t("Gastos", L.pesos(r.totalGastos)) +

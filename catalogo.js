@@ -1,7 +1,7 @@
 // Generado por herramientas/exportar_catalogo_movil.py. No se edita a mano:
 // se vuelve a generar cuando cambian los precios.
 var CATALOGO = {
- "generado": "2026-11-26 18:41",
+ "generado": "2026-11-26 21:35",
  "tienda": "Precios del negocio",
  "productos": [
   {
@@ -159,21 +159,21 @@ var CATALOGO = {
     {
      "nombre": "Unidad",
      "u": 1,
-     "precio": 450,
+     "precio": 550,
      "venta": true,
      "conteo": false
     },
     {
      "nombre": "Media cubeta",
      "u": 15,
-     "precio": 6150,
+     "precio": 7400,
      "venta": true,
      "conteo": false
     },
     {
      "nombre": "Cubeta",
      "u": 30,
-     "precio": 12300,
+     "precio": 14800,
      "venta": true,
      "conteo": true
     },
@@ -299,21 +299,21 @@ var CATALOGO = {
     {
      "nombre": "Unidad",
      "u": 1,
-     "precio": 400,
+     "precio": 500,
      "venta": true,
      "conteo": false
     },
     {
      "nombre": "Media cubeta",
      "u": 15,
-     "precio": 5750,
+     "precio": 6900,
      "venta": true,
      "conteo": false
     },
     {
      "nombre": "Cubeta",
      "u": 30,
-     "precio": 11500,
+     "precio": 13800,
      "venta": true,
      "conteo": true
     },
@@ -467,6 +467,27 @@ var CATALOGO = {
    ]
   },
   {
+   "cod": "PN",
+   "cat": "PANELA",
+   "nombre": "PANELA NUEVA",
+   "pres": [
+    {
+     "nombre": "Unidad",
+     "u": 1,
+     "precio": 6000,
+     "venta": true,
+     "conteo": true
+    },
+    {
+     "nombre": "Caja",
+     "u": 24,
+     "precio": 0,
+     "venta": false,
+     "conteo": false
+    }
+   ]
+  },
+  {
    "cod": "PLL1",
    "cat": "PANELA",
    "nombre": "PANELA PASTILLA KG",
@@ -477,6 +498,13 @@ var CATALOGO = {
      "precio": 7500,
      "venta": true,
      "conteo": true
+    },
+    {
+     "nombre": "Caja",
+     "u": 16,
+     "precio": 0,
+     "venta": false,
+     "conteo": false
     }
    ]
   },
