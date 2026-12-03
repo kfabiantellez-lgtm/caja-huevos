@@ -1,7 +1,7 @@
 // Generado por herramientas/exportar_catalogo_movil.py. No se edita a mano:
 // se vuelve a generar cuando cambian los precios.
 var CATALOGO = {
- "generado": "2026-11-26 21:35",
+ "generado": "2026-12-03 17:32",
  "tienda": "Precios del negocio",
  "productos": [
   {
@@ -160,6 +160,20 @@ var CATALOGO = {
      "nombre": "Unidad",
      "u": 1,
      "precio": 550,
+     "venta": true,
+     "conteo": false
+    },
+    {
+     "nombre": "Paquete x4",
+     "u": 4,
+     "precio": 2300,
+     "venta": true,
+     "conteo": false
+    },
+    {
+     "nombre": "Paquete x5",
+     "u": 5,
+     "precio": 2700,
      "venta": true,
      "conteo": false
     },
@@ -477,13 +491,6 @@ var CATALOGO = {
      "precio": 6000,
      "venta": true,
      "conteo": true
-    },
-    {
-     "nombre": "Caja",
-     "u": 24,
-     "precio": 0,
-     "venta": false,
-     "conteo": false
     }
    ]
   },
@@ -656,9 +663,9 @@ var CATALOGO = {
    ]
   },
   {
-   "cod": "G",
+   "cod": "GCH",
    "cat": "OTROS",
-   "nombre": "GALLETA",
+   "nombre": "GALLETA CHOCOLATE",
    "pres": [
     {
      "nombre": "Unidad",
@@ -668,7 +675,7 @@ var CATALOGO = {
      "conteo": false
     },
     {
-     "nombre": "Paquete x60",
+     "nombre": "Caja",
      "u": 60,
      "precio": 12000,
      "venta": true,
@@ -677,16 +684,86 @@ var CATALOGO = {
    ]
   },
   {
-   "cod": "L",
+   "cod": "GM",
    "cat": "OTROS",
-   "nombre": "LECHE",
+   "nombre": "GALLETA MIXTA",
    "pres": [
     {
      "nombre": "Unidad",
      "u": 1,
-     "precio": 4000,
+     "precio": 200,
+     "venta": true,
+     "conteo": false
+    },
+    {
+     "nombre": "Caja",
+     "u": 60,
+     "precio": 12000,
      "venta": true,
      "conteo": true
+    }
+   ]
+  },
+  {
+   "cod": "GV",
+   "cat": "OTROS",
+   "nombre": "GALLETA VAINILLA",
+   "pres": [
+    {
+     "nombre": "Unidad",
+     "u": 1,
+     "precio": 200,
+     "venta": true,
+     "conteo": false
+    },
+    {
+     "nombre": "Caja",
+     "u": 60,
+     "precio": 12000,
+     "venta": true,
+     "conteo": true
+    }
+   ]
+  },
+  {
+   "cod": "LB",
+   "cat": "OTROS",
+   "nombre": "LECHE BONY",
+   "pres": [
+    {
+     "nombre": "Unidad",
+     "u": 1,
+     "precio": 2700,
+     "venta": true,
+     "conteo": true
+    },
+    {
+     "nombre": "Paca",
+     "u": 6,
+     "precio": 0,
+     "venta": false,
+     "conteo": false
+    }
+   ]
+  },
+  {
+   "cod": "LR",
+   "cat": "OTROS",
+   "nombre": "LECHE ROJA",
+   "pres": [
+    {
+     "nombre": "Unidad",
+     "u": 1,
+     "precio": 4300,
+     "venta": true,
+     "conteo": true
+    },
+    {
+     "nombre": "Paca",
+     "u": 6,
+     "precio": 0,
+     "venta": false,
+     "conteo": false
     }
    ]
   },
@@ -738,11 +815,18 @@ var CATALOGO = {
    "nombre": "TORTA GRANDE",
    "pres": [
     {
-     "nombre": "Unidad",
+     "nombre": "Queso",
      "u": 1,
-     "precio": 9000,
+     "precio": 10000,
      "venta": true,
      "conteo": true
+    },
+    {
+     "nombre": "Vainilla",
+     "u": 1,
+     "precio": 10000,
+     "venta": true,
+     "conteo": false
     }
    ]
   },
@@ -752,11 +836,18 @@ var CATALOGO = {
    "nombre": "TORTA PEQUEÑA",
    "pres": [
     {
-     "nombre": "Unidad",
+     "nombre": "Queso",
      "u": 1,
-     "precio": 5500,
+     "precio": 6000,
      "venta": true,
      "conteo": true
+    },
+    {
+     "nombre": "Vainilla",
+     "u": 1,
+     "precio": 0,
+     "venta": false,
+     "conteo": false
     }
    ]
   },
